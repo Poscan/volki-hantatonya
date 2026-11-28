@@ -44,7 +44,7 @@ func TestDemoTripGatewayReturnsRawTelemetryAndGPSGaps(t *testing.T) {
 	}
 	report := trip.Report
 	if report.ThresholdM != 80 || report.MinDeviationSeconds != 10 || report.EarlySeconds != 30 ||
-		report.LateSeconds != 60 || report.MinStopFraction != 1 || len(report.Deviations) != 2 || len(report.Gaps) != 1 {
+		report.LateSeconds != 60 || report.MinStopFraction != 1 || len(report.Deviations) != 0 || len(report.Gaps) != 1 {
 		t.Fatalf("unexpected report: %+v", report)
 	}
 	gap := report.Gaps[0]

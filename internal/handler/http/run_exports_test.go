@@ -6,7 +6,6 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"io"
-	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -23,7 +22,6 @@ import (
 	"surgut-transit/internal/repository/runhistory"
 	"surgut-transit/internal/service/assessment"
 	routecatalog "surgut-transit/internal/service/routes"
-	"surgut-transit/pkg/geo"
 	"surgut-transit/pkg/grpc/gateway"
 	"surgut-transit/pkg/grpc/server"
 )
@@ -130,8 +128,8 @@ func TestRunExportsThroughGateway(t *testing.T) {
 						*comparison.ScheduleMatchToleranceSeconds != 10 {
 						t.Fatalf("unexpected preset reference or matching tolerances: %+v", comparison)
 					}
-					if plan.Scenario == assessment.Incidents {
-						checkImportedDeviations(t, plan.Path, trip.Samples, trip.Report.Deviations)
+					if len(trip.Report.Deviations) != 0 {
+						t.Fatalf("the preset must not invent a detour without a road graph: %+v", trip.Report.Deviations)
 					}
 				}
 
@@ -184,36 +182,8 @@ func TestRunExportsThroughGateway(t *testing.T) {
 	if err := json.Unmarshal(result, &single); err != nil || single.RouteID != route.ID || len(single.Telemetry) == 0 {
 		t.Fatalf("single trip export failed: %v", err)
 	}
-	checkImportedDeviations(t, single.Path, single.Telemetry, single.Report.Deviations)
-}
-
-func checkImportedDeviations(t *testing.T, path []geo.Point, samples []assessment.Sample, deviations []assessment.Deviation) {
-	t.Helper()
-	if len(deviations) != 2 {
-		t.Fatalf("expected two deviations on the imported route, got %d", len(deviations))
-	}
-	line := geo.NewPolyline(path)
-	for _, d := range deviations {
-		if d.Street != "" || d.StartIndex < 0 || d.EndIndex >= len(samples) ||
-			d.PlannedStart == nil || d.PlannedEnd == nil || d.PlannedPeak == nil ||
-			d.PlannedStart.SampleIndex != d.StartIndex || d.PlannedEnd.SampleIndex != d.EndIndex ||
-			d.PlannedPeak.SampleIndex < d.StartIndex || d.PlannedPeak.SampleIndex > d.EndIndex {
-			t.Fatalf("invalid references in deviation %+v", d)
-		}
-		for _, ref := range []*assessment.PlannedRoutePosition{d.PlannedStart, d.PlannedEnd, d.PlannedPeak} {
-			i := ref.SegmentIndex
-			if i < 0 || i+1 >= len(path) || ref.DistanceM < line.Cum[i] || ref.DistanceM > line.Cum[i+1] {
-				t.Fatalf("projection has an invalid segment or distance: %+v", ref)
-			}
-			want, _ := line.At(ref.DistanceM)
-			if geo.Distance(ref.Position, want) > 0.01 {
-				t.Fatalf("projection %+v is off its reported position on the plan (%+v)", ref, want)
-			}
-		}
-		rawPeak := samples[d.PlannedPeak.SampleIndex].Position
-		if delta := math.Abs(geo.Distance(rawPeak, d.PlannedPeak.Position) - d.MaxDistanceM); delta > 20 {
-			t.Fatalf("peak must reference the original observation used by the detector: %+v, distance difference %.2f m", rawPeak, delta)
-		}
+	if len(single.Report.Deviations) != 0 {
+		t.Fatalf("the preset must not invent a detour without a road graph: %+v", single.Report.Deviations)
 	}
 }
 

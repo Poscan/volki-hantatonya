@@ -133,7 +133,7 @@ func TestGPSArtifactsAreNegativeControls(t *testing.T) {
 	}
 }
 
-func TestPresetIncidentsOnImportedRoutes(t *testing.T) {
+func TestPresetIncidentsOnImportedRoutesWithoutGraph(t *testing.T) {
 	t.Parallel()
 	catalog, err := routes.LoadGeoJSON("../../../configs/routes/surgut-additional-bus-routes.geojson", nil, 1)
 	if err != nil {
@@ -145,10 +145,10 @@ func TestPresetIncidentsOnImportedRoutes(t *testing.T) {
 	start := time.Date(2026, 1, 1, 8, 0, 0, 0, time.UTC)
 	for _, route := range catalog {
 		t.Run(route.Number, func(t *testing.T) {
-			checkpoints, samples, labels := generateTrip(route, Incidents, start)
+			checkpoints, samples, labels := generateTrip(route, Incidents, start, DemoThresholdM, nil)
 			report := Analyze(route.Line, route.SegmentStreet, checkpoints, samples, DemoThresholdM)
 			comparison := CompareTrip(route.ID, report, samples, labels)
-			if len(report.Deviations) != 2 || len(comparison.Matches) != len(checkpoints)+2 ||
+			if len(report.Deviations) != 0 || len(comparison.Matches) != len(checkpoints) ||
 				len(comparison.Missed) != 0 || len(comparison.FalsePositives) != 0 {
 				t.Fatalf("route %s: %d deviations, %d matched, %d missed, %d false positives",
 					route.Number, len(report.Deviations), len(comparison.Matches), len(comparison.Missed), len(comparison.FalsePositives))

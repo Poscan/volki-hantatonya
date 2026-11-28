@@ -91,7 +91,7 @@ func (d *Demo) serve(w http.ResponseWriter, r *http.Request, _ map[string]string
 		threshold = parsed
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(assessment.Demo(route, scenario, d.start, threshold))
+	_ = json.NewEncoder(w).Encode(assessment.Demo(route, scenario, d.start, threshold, d.graph))
 }
 
 func (d *Demo) stream(w http.ResponseWriter, r *http.Request, _ map[string]string) {
@@ -104,7 +104,7 @@ func (d *Demo) stream(w http.ResponseWriter, r *http.Request, _ map[string]strin
 		http.Error(w, "Нет маршрутов для симуляции", http.StatusNotFound)
 		return
 	}
-	d.serveFleet(w, r, config, assessment.NewFleetRun(config.routes, config.departures))
+	d.serveFleet(w, r, config, assessment.NewFleetRun(config.routes, config.departures, d.graph))
 }
 
 func (d *Demo) serveFleet(w http.ResponseWriter, r *http.Request, config fleetConfig, demo *assessment.LiveDemo) {

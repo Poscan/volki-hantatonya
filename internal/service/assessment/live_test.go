@@ -48,7 +48,7 @@ func TestLiveDemo(t *testing.T) {
 		}
 	}
 
-	concurrent, liveDeviation := false, false
+	concurrent := false
 	completed := map[string]bool{}
 	for at := start.Add(SampleInterval); at.Before(start.Add(time.Hour)); at = at.Add(SampleInterval) {
 		frame := demo.Advance(at)
@@ -69,7 +69,6 @@ func TestLiveDemo(t *testing.T) {
 			}
 			if update.Status == "running" {
 				running++
-				liveDeviation = liveDeviation || len(update.Report.Deviations) > 0
 				if update.Injected != nil || update.Comparison != nil || update.Report.Passed {
 					t.Fatalf("premature result: %+v", update)
 				}
@@ -77,7 +76,7 @@ func TestLiveDemo(t *testing.T) {
 			}
 			completed[update.ID] = true
 			plan := plans[update.ID]
-			legacy := Demo(&model.Route{ID: plan.RouteID, Line: line}, plan.Scenario, plan.PlannedAt, DemoThresholdM)
+			legacy := Demo(&model.Route{ID: plan.RouteID, Line: line}, plan.Scenario, plan.PlannedAt, DemoThresholdM, nil)
 			if !reflect.DeepEqual(update.Report, legacy.Report) || counts[update.ID] != len(legacy.Telemetry) {
 				t.Fatalf("stream and single trip differ for %s", update.ID)
 			}
@@ -88,8 +87,8 @@ func TestLiveDemo(t *testing.T) {
 			if plan.Scenario == Normal && (!update.Report.Passed || len(comparison.Matches) != 0) {
 				t.Fatalf("normal trip failed: %+v", update)
 			}
-			if plan.Scenario == Incidents && (update.Report.Passed || len(comparison.Matches) != 2+len(plan.Checkpoints) ||
-				len(unlabelled.Updates[i].Comparison.FalsePositives) != 2+len(plan.Checkpoints)) {
+			if plan.Scenario == Incidents && (update.Report.Passed || len(comparison.Matches) != len(plan.Checkpoints) ||
+				len(unlabelled.Updates[i].Comparison.FalsePositives) != len(plan.Checkpoints)) {
 				t.Fatalf("incident trip got unexpected verdict or comparison: %+v", update)
 			}
 		}
@@ -98,8 +97,8 @@ func TestLiveDemo(t *testing.T) {
 			break
 		}
 	}
-	if !concurrent || !liveDeviation || len(completed) != len(plans) {
-		t.Fatalf("concurrent=%v liveDeviation=%v completed=%v", concurrent, liveDeviation, completed)
+	if !concurrent || len(completed) != len(plans) {
+		t.Fatalf("concurrent=%v completed=%v", concurrent, completed)
 	}
 }
 

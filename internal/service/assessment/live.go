@@ -60,7 +60,7 @@ type LiveDemo struct {
 
 // NewLiveDemo prepares three independent plans on a shared simulation clock.
 func NewLiveDemo(routes []*model.Route, start time.Time) *LiveDemo {
-	return NewFleetRun(routes, []time.Time{start, start, start})
+	return NewFleetRun(routes, []time.Time{start, start, start}, nil)
 }
 
 // Advance feeds each newly available observation once. Labels are only read

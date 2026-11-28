@@ -17,9 +17,9 @@ func TestFleetResultContainsAllStreamedSamples(t *testing.T) {
 	routes := []*model.Route{{ID: "42", Line: line}, {ID: "43", Line: line}}
 	start := time.Date(2026, 11, 28, 8, 0, 0, 0, time.UTC)
 	departures := []time.Time{start.Add(time.Minute), start, start.Add(2 * time.Minute)}
-	run := NewFleetRun(routes, departures)
+	run := NewFleetRun(routes, departures, nil)
 	first := run.Advance(start)
-	another := NewFleetRun(routes, departures).Advance(start)
+	another := NewFleetRun(routes, departures, nil).Advance(start)
 	if first.Done || first.CompletedAt != nil || first.RunID == "" || first.RunID == another.RunID ||
 		first.Plans[0].ID == another.Plans[0].ID || first.Plans[0].VehicleID == another.Plans[0].VehicleID {
 		t.Fatal("invalid initial frame or identifiers reused across runs")
@@ -52,7 +52,7 @@ func TestFleetResultContainsAllStreamedSamples(t *testing.T) {
 	var last time.Time
 	for i, trip := range result.Trips {
 		plan, route := result.Plans[i], routes[i%len(routes)]
-		single := Demo(route, plan.Scenario, departures[i], DemoThresholdM)
+		single := Demo(route, plan.Scenario, departures[i], DemoThresholdM, nil)
 		if trip.ID != plan.ID || trip.Status != "completed" || trip.Comparison == nil ||
 			!plan.PlannedAt.Equal(departures[i]) || plan.RouteID != route.ID ||
 			!reflect.DeepEqual(trip.Samples, streamed[trip.ID]) || !reflect.DeepEqual(trip.Samples, single.Telemetry) ||

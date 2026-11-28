@@ -24,7 +24,7 @@ type FleetResult struct {
 
 // NewFleetRun assigns one trip per departure, cycling through the given routes
 // in order. Every third bus, starting with the second, receives incidents.
-func NewFleetRun(routes []*model.Route, departures []time.Time) *LiveDemo {
+func NewFleetRun(routes []*model.Route, departures []time.Time, graph *roadnet.Graph) *LiveDemo {
 	run := &LiveDemo{
 		runID: rand.Text(), trips: make([]replayTrip, 0, len(departures)),
 		reference: &ReferenceLabelRules{PresetLateShiftSeconds: int(demoDelay / time.Second)},
@@ -38,7 +38,7 @@ func NewFleetRun(routes []*model.Route, departures []time.Time) *LiveDemo {
 		if i%3 == 1 {
 			scenario = Incidents
 		}
-		checkpoints, samples, labels := generateTrip(route, scenario, departure)
+		checkpoints, samples, labels := generateTrip(route, scenario, departure, DemoThresholdM, graph)
 		plan := TripPlan{
 			ID:          run.tripID(i),
 			VehicleID:   run.vehicleID(i),

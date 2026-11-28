@@ -2,10 +2,12 @@ package assessment
 
 import (
 	"math"
+	"slices"
 	"sort"
 	"time"
 
 	"surgut-transit/internal/model"
+	"surgut-transit/internal/roadnet"
 	"surgut-transit/pkg/geo"
 )
 
@@ -42,8 +44,8 @@ type checkpoint struct {
 
 // Demo generates a single circuit with a fixed schedule. Only its GPS samples
 // are passed to Analyze. Injected events are kept as independent reference data.
-func Demo(route *model.Route, scenario string, start time.Time, threshold float64) Trip {
-	checkpoints, samples, labels := generateTrip(route, scenario, start)
+func Demo(route *model.Route, scenario string, start time.Time, threshold float64, graph *roadnet.Graph) Trip {
+	checkpoints, samples, labels := generateTrip(route, scenario, start, threshold, graph)
 	trip := Trip{
 		ID: route.ID + "-" + scenario, VehicleID: "demo-01", RouteID: route.ID, Scenario: scenario,
 		PlannedAt: start, Path: route.Line.Points, Telemetry: samples, Injected: labels,
@@ -52,15 +54,19 @@ func Demo(route *model.Route, scenario string, start time.Time, threshold float6
 	return trip
 }
 
-func generateTrip(route *model.Route, scenario string, start time.Time) ([]Checkpoint, []Sample, []Event) {
+func generateTrip(route *model.Route, scenario string, start time.Time, threshold float64, graph *roadnet.Graph) ([]Checkpoint, []Sample, []Event) {
 	checkpoints, samples := generateBaseline(route, start, nil)
 	labels := []Event{}
 	if scenario == Incidents {
-		samples, labels = inject(samples, route.Line)
-		// The scenario moves scheduled arrivals by the same fixed delay as the
-		// departure. Label them from the plan, before checking GPS arrivals.
+		var detour Event
+		samples, labels, detour = inject(samples, route.Line, threshold, graph)
+		// Reference arrivals use the planned schedule and injected waits,
+		// before the detector sees GPS. The loop preserves all scheduled stops.
 		for i, stop := range checkpoints {
 			arrival := stop.Planned.Add(demoDelay)
+			if arrival.After(detour.From) {
+				arrival = arrival.Add(detour.To.Sub(detour.From))
+			}
 			labels = append(labels, Event{Kind: LateArrivalKind, From: arrival, To: arrival, StopIndex: &i})
 		}
 		sort.SliceStable(labels, func(i, j int) bool { return labels[i].From.Before(labels[j].From) })
@@ -123,7 +129,7 @@ func appendLeg(samples []Sample, path geo.Polyline, from, to float64, at time.Ti
 	return samples
 }
 
-func inject(samples []Sample, path geo.Polyline) ([]Sample, []Event) {
+func inject(samples []Sample, path geo.Polyline, threshold float64, graph *roadnet.Graph) ([]Sample, []Event, Event) {
 	event := func(kind string, first, last int) Event {
 		return Event{Kind: kind, From: samples[first].At, To: samples[last].At}
 	}
@@ -134,45 +140,94 @@ func inject(samples []Sample, path geo.Polyline) ([]Sample, []Event) {
 	events := []Event{{Kind: "late_start", From: delayFrom, To: samples[0].At}}
 	last := len(samples) - 1
 	if last < 25 {
-		return samples, events
+		return samples, events, Event{}
 	}
 
-	// Keep the preset excursions and GPS artifacts between stops. Their
-	// reference outcome is a late arrival at every stop after the late start.
-	for _, band := range [][3]int{{32, 20, 49}, {62, 50, 74}} {
-		first := movingWindow(samples, last*band[0]/100-3, last*band[1]/100, last*band[2]/100, 7)
-		if first < 0 {
-			continue
-		}
-		end := first + 6
-		center := samples[first+3].Position
-		north, east := 0.0, 0.0
-		best := 0.0
-		for direction := range 8 {
-			angle := float64(direction) * math.Pi / 4
-			n, e := math.Cos(angle), math.Sin(angle)
-			distance, _ := nearest(path.Points, shift(center, n*260, e*260))
-			if distance > best {
-				north, east, best = n, e, distance
-			}
-		}
-		for i := first; i <= end; i++ {
-			meters := 260 * math.Sin(math.Pi*float64(i-first+1)/8)
-			samples[i].Position = shift(samples[i].Position, north*meters, east*meters)
-		}
-		events = append(events, event(deviationKind, first, end))
-	}
 	outlier := movingWindow(samples, last/8, 1, last/5-1, 1)
+	gap := movingWindow(samples, last*83/100, last*75/100, last-1, 3)
+	samples, detour := insertPresetDetour(graph, path, samples, threshold)
+	if !detour.From.IsZero() {
+		events = append(events, detour, Event{Kind: EventReturn, From: detour.To, To: detour.To})
+		if gap >= 0 {
+			gap += int(detour.To.Sub(detour.From) / SampleInterval)
+		}
+	}
 	if outlier >= 0 {
 		samples[outlier].Position = shift(samples[outlier].Position, 340, 340)
 		events = append(events, event(EventGPSSpike, outlier, outlier))
 	}
-	gap := movingWindow(samples, last*83/100, last*75/100, last-1, 3)
 	if gap >= 0 {
 		events = append(events, event(EventGPSGap, gap, gap+2))
 		samples = append(samples[:gap:gap], samples[gap+3:]...)
 	}
-	return samples, events
+	return samples, events, detour
+}
+
+// Insert a road loop at a moving observation so every scheduled stop remains
+// in the track. The bus rejoins at the departure point before continuing.
+func insertPresetDetour(graph *roadnet.Graph, path geo.Polyline, samples []Sample, threshold float64) ([]Sample, Event) {
+	if graph == nil {
+		return samples, Event{}
+	}
+	last := len(samples) - 1
+	const maximumDetourKMH = 70
+	for _, percent := range []int{40, 30, 52, 62, 70, 22} {
+		index := movingWindow(samples, last*percent/100, last/5, last*75/100-1, 1)
+		if index < 0 {
+			break
+		}
+		anchor := samples[index]
+		for _, steps := range []int{24, 36, 48, 60, 72} {
+			loop := make([]Sample, steps+1)
+			loop[0], loop[steps] = anchor, anchor
+			if _, err := applyDetour(graph, path, loop, threshold+25, nil); err != nil {
+				break
+			}
+			if slices.ContainsFunc(loop, func(sample Sample) bool {
+				return sample.SpeedKMH <= 3 || sample.SpeedKMH > maximumDetourKMH
+			}) || !sustainedExcursion(path, loop, threshold) {
+				continue
+			}
+
+			duration := time.Duration(steps) * SampleInterval
+			for i := range loop {
+				loop[i].At = anchor.At.Add(time.Duration(i) * SampleInterval)
+			}
+			track := make([]Sample, 0, len(samples)+steps)
+			track = append(track, samples[:index]...)
+			track = append(track, loop...)
+			for _, sample := range samples[index+1:] {
+				sample.At = sample.At.Add(duration)
+				track = append(track, sample)
+			}
+			return track, Event{Kind: deviationKind, From: anchor.At, To: anchor.At.Add(duration)}
+		}
+	}
+	return samples, Event{}
+}
+
+// Require one sustained excursion with margin for sampling and GPS smoothing.
+func sustainedExcursion(path geo.Polyline, samples []Sample, threshold float64) bool {
+	var consecutive, sections, withMargin int
+	var sustained bool
+	for _, sample := range samples {
+		distance, _ := nearest(path.Points, sample.Position)
+		if distance <= threshold {
+			consecutive = 0
+		} else {
+			consecutive++
+			if consecutive == 3 {
+				sections++
+			}
+		}
+		if distance <= threshold+15 {
+			withMargin = 0
+		} else {
+			withMargin++
+			sustained = sustained || withMargin == 4
+		}
+	}
+	return sections == 1 && sustained
 }
 
 // movingWindow finds the nearest window of moving observations inside the

@@ -170,7 +170,7 @@ function attachTripDemo(map, liveLayers, setFleetClock, showFleetTab) {
 		if (reference) {
 			node('p', 'Допуски эталонной разметки · ' + reference, section);
 		} else if (Number.isFinite(presetShift)) {
-			node('p', 'Эталонная разметка · в сценарии с нарушениями плановые прибытия сдвинуты на +' + presetShift + ' с.', section);
+			node('p', 'Эталонная разметка · в сценарии с нарушениями базовый сдвиг выезда +' + presetShift + ' с.', section);
 		} else {
 			node('p', 'Допуски эталонной разметки не сохранены.', section);
 		}

@@ -5,7 +5,9 @@ import (
 	"time"
 
 	"surgut-transit/internal/model"
+	"surgut-transit/internal/roadnet"
 	"surgut-transit/pkg/geo"
+	"surgut-transit/pkg/osm"
 )
 
 func TestDemoScenarios(t *testing.T) {
@@ -17,18 +19,79 @@ func TestDemoScenarios(t *testing.T) {
 	route := &model.Route{ID: "42", Line: line}
 	start := time.Date(2026, 1, 1, 8, 0, 0, 0, time.UTC)
 
-	normal := Demo(route, Normal, start, 65)
+	normal := Demo(route, Normal, start, 65, nil)
 	if report := normal.Report; !report.Passed || report.Visited != 3 || len(report.Deviations) != 0 {
 		t.Fatalf("normal report: %+v", report)
 	}
 
-	incidents := Demo(route, Incidents, start, 65)
-	if report := incidents.Report; report.Passed || len(report.Deviations) != 2 ||
+	incidents := Demo(route, Incidents, start, 65, nil)
+	if report := incidents.Report; report.Passed || len(report.Deviations) != 0 ||
 		report.Stops[0].Status != "late" {
 		t.Fatalf("incident report: %+v", report)
 	}
-	if len(incidents.Injected) != 5+len(normal.Report.Stops) || len(incidents.Telemetry) != len(normal.Telemetry)-3 {
+	if len(incidents.Injected) != 3+len(normal.Report.Stops) || len(incidents.Telemetry) != len(normal.Telemetry)-3 {
 		t.Fatalf("unexpected injected events %+v", incidents.Injected)
+	}
+}
+
+func TestDemoDetourUsesDirectedRoadsAndReturnsToRoute(t *testing.T) {
+	origin := geo.Point{Lat: 61.25, Lon: 73.35}
+	points := make([]geo.Point, 10)
+	data := &osm.Data{Nodes: make(map[int64]osm.Node)}
+	var mainRoad []int64
+	for i := range points {
+		point := shift(origin, float64(i)*500, 0)
+		id := int64(i + 1)
+		points[i] = point
+		mainRoad = append(mainRoad, id)
+		data.Nodes[id] = osm.Node{ID: id, Lat: point.Lat, Lon: point.Lon}
+	}
+	for i, north := range []float64{2100, 2400} {
+		point := shift(origin, north, 280)
+		id := int64(i + 11)
+		data.Nodes[id] = osm.Node{ID: id, Lat: point.Lat, Lon: point.Lon}
+	}
+	tags := map[string]string{"highway": "residential", "oneway": "yes"}
+	data.Ways = []osm.Way{{Nodes: mainRoad, Tags: map[string]string{"highway": "residential"}}, {Nodes: []int64{5, 11, 12, 6}, Tags: tags}}
+	graph, err := roadnet.Build(data, geo.BBox{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := geo.NewPolyline(points)
+	route := &model.Route{ID: "road-demo", Line: line, Stops: []model.Stop{
+		{Name: "Перед объездом", Distance: line.Cum[2], Position: points[2]},
+		{Name: "После объезда", Distance: line.Cum[7], Position: points[7]},
+	}}
+	trip := Demo(route, Incidents, time.Unix(0, 0), DemoThresholdM, graph)
+	var detour, rejoin Event
+	for _, event := range trip.Injected {
+		switch event.Kind {
+		case deviationKind:
+			detour = event
+		case EventReturn:
+			rejoin = event
+		}
+	}
+	if detour.From.IsZero() || !rejoin.From.Equal(detour.To) || len(trip.Report.Deviations) != 1 {
+		t.Fatalf("want one detour and return, labels=%+v detected=%+v", trip.Injected, trip.Report.Deviations)
+	}
+	var offRoute bool
+	for _, sample := range trip.Telemetry {
+		if sample.At.Before(detour.From) || sample.At.After(detour.To) {
+			continue
+		}
+		distance, _ := nearest(points, sample.Position)
+		offRoute = offRoute || distance > DemoThresholdM
+		if sample.At.Equal(rejoin.From) && distance > 1 {
+			t.Fatalf("did not rejoin route: %.2f m", distance)
+		}
+		if _, ok := anchorOnRoad(graph, sample); !ok {
+			t.Fatalf("observation outside the directed road network: %+v", sample)
+		}
+	}
+	comparison := CompareTrip(trip.ID, trip.Report, trip.Telemetry, trip.Injected)
+	if !offRoute || len(comparison.Missed) != 0 || len(comparison.FalsePositives) != 0 {
+		t.Fatalf("off-route observation=%t, comparison=%+v", offRoute, comparison)
 	}
 }
 

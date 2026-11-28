@@ -51,7 +51,7 @@ func TestStreamAcceptance(t *testing.T) {
 	}
 	server := httptest.NewServer(mux)
 	defer server.Close()
-	checkAcceptanceStream(t, server.URL+"/api/v1/demo/trips/stream?speed=1000", 3)
+	checkAcceptanceStream(t, server.URL+"/api/v1/demo/trips/stream?speed=1000", 3, false)
 }
 
 func TestFleetStreamAcceptance(t *testing.T) {
@@ -60,10 +60,10 @@ func TestFleetStreamAcceptance(t *testing.T) {
 	if url == "" {
 		t.Skip("set FLEET_ACCEPTANCE_STREAM_URL to the integrated 100-trip SSE endpoint")
 	}
-	checkAcceptanceStream(t, url, 100)
+	checkAcceptanceStream(t, url, 100, true)
 }
 
-func checkAcceptanceStream(t *testing.T, url string, wantTrips int) {
+func checkAcceptanceStream(t *testing.T, url string, wantTrips int, wantDetour bool) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -156,8 +156,8 @@ func checkAcceptanceStream(t *testing.T, url string, wantTrips int) {
 	if !done || len(plans) != wantTrips || len(completed) != wantTrips {
 		t.Fatalf("done=%v, plans=%d, completed=%d, expected %d trips", done, len(plans), len(completed), wantTrips)
 	}
-	if matches["deviation"] == 0 || matches[assessment.LateArrivalKind]+matches[assessment.EarlyArrivalKind]+matches[assessment.MissedStopKind] == 0 {
-		t.Fatalf("expected route and schedule matches, got %v", matches)
+	if (matches["deviation"] > 0) != wantDetour || matches[assessment.LateArrivalKind]+matches[assessment.EarlyArrivalKind]+matches[assessment.MissedStopKind] == 0 {
+		t.Fatalf("unexpected matches %v (detour expected: %t)", matches, wantDetour)
 	}
 }
 
