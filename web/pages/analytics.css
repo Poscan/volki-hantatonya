@@ -26,8 +26,8 @@
 	min-width: 0;
 }
 
-.analytics-form input,
-.analytics-form select {
+.analytics-form label > input,
+.analytics-form label > select {
 	min-width: 0;
 	width: 100%;
 	min-height: 36px;
@@ -297,6 +297,10 @@
 
 .analytics-checks-bad {
 	color: var(--el-color-danger);
+}
+
+.analytics-field .el-select__wrapper {
+	min-height: 36px;
 }
 
 .analytics-field--wide {
