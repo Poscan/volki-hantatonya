@@ -56,6 +56,7 @@ type ScenarioTrip struct {
 type generatedScenario struct {
 	ScenarioTrip
 	expectedStops []Event
+	signalWait    *SignalWait
 }
 
 func scenarioReferenceSchedule() ScheduleTolerances {
@@ -86,7 +87,7 @@ func GenerateScenario(route *model.Route, graph *roadnet.Graph, cfg ScenarioConf
 	if !(threshold >= 25 && threshold <= 250) {
 		return ScenarioTrip{}, errors.New("порог должен быть от 25 до 250 м")
 	}
-	trip, err := generateScenario(route, graph, cfg, threshold)
+	trip, err := generateScenario(route, graph, cfg, threshold, FleetScenarioOptions{})
 	if err != nil {
 		return ScenarioTrip{}, err
 	}
@@ -94,14 +95,19 @@ func GenerateScenario(route *model.Route, graph *roadnet.Graph, cfg ScenarioConf
 	return trip.ScenarioTrip, nil
 }
 
-func generateScenario(route *model.Route, graph *roadnet.Graph, cfg ScenarioConfig, detourThreshold float64) (generatedScenario, error) {
+func generateScenario(route *model.Route, graph *roadnet.Graph, cfg ScenarioConfig, detourThreshold float64, options FleetScenarioOptions) (generatedScenario, error) {
 	if route == nil || !(route.Length() > 0) {
 		return generatedScenario{}, errors.New("нужен маршрут с ненулевой длиной")
 	}
 	if strings.TrimSpace(cfg.TripID) == "" || cfg.PlannedAt.IsZero() {
 		return generatedScenario{}, errors.New("нужны tripId и plannedAt")
 	}
-	checkpoints, baseline, _ := generateTrip(route, Normal, cfg.PlannedAt)
+	var distances []float64
+	var trackDistances *[]float64
+	if options.TrafficSignals {
+		trackDistances = &distances
+	}
+	checkpoints, baseline := generateBaseline(route, cfg.PlannedAt, trackDistances)
 	events, err := scheduleEvents(cfg, len(baseline), detourThreshold)
 	if err != nil {
 		return generatedScenario{}, err
@@ -129,6 +135,7 @@ func generateScenario(route *model.Route, graph *roadnet.Graph, cfg ScenarioConf
 	samples := slices.Clone(baseline)
 	before, after := make(map[int][]Sample), make(map[int][]Sample)
 	bypassed := make([]bool, len(samples))
+	var detours []signalDetour
 	var offset time.Duration
 	cursor := 0
 	for _, e := range events {
@@ -150,7 +157,6 @@ func generateScenario(route *model.Route, graph *roadnet.Graph, cfg ScenarioConf
 				}
 			}
 			offset += e.Duration
-			label(e.Kind, from, from.Add(e.Duration))
 		case EventEarly, EventTraffic:
 			planned := baseline[e.end].At.Sub(baseline[e.first].At)
 			changed := time.Duration(float64(planned) / e.Intensity)
@@ -172,22 +178,66 @@ func generateScenario(route *model.Route, graph *roadnet.Graph, cfg ScenarioConf
 			}
 			offset += changed - planned
 			cursor = e.end
-			label(e.Kind, from, from.Add(changed))
 		case EventDeviation:
-			if err := applyDetour(graph, route.Line, samples[e.first:e.end+1], e.Intensity); err != nil {
+			var detourDistances []float64
+			if options.TrafficSignals {
+				detourDistances = make([]float64, e.end-e.first+1)
+			}
+			detour, err := applyDetour(graph, route.Line, samples[e.first:e.end+1], e.Intensity, detourDistances)
+			if err != nil {
 				return generatedScenario{}, fmt.Errorf("%s на %s: %w", e.Kind, e.At, err)
+			}
+			if options.TrafficSignals {
+				var passes []model.SignalPass
+				if options.SignalMatcher != nil {
+					passes = options.SignalMatcher.MatchDetour(detour.line, detour.firstEdgeFrom)
+				}
+				detours = append(detours, signalDetour{e.first, e.end, signalPath{detour.line, detourDistances, passes}})
 			}
 			for i := e.first + 1; i < e.end; i++ {
 				bypassed[i] = true
 			}
-			to := baseline[e.end].At.Add(offset)
-			label(e.Kind, from, to)
-			label(EventReturn, to, to)
 		}
 	}
 
 	for ; cursor < len(samples); cursor++ {
 		samples[cursor].At = baseline[cursor].At.Add(offset)
+	}
+
+	var plannedSamples []Sample
+	if options.TrafficSignals {
+		path := routeSignalPath(route, distances)
+		matched := len(path.passes) > 0 || slices.ContainsFunc(detours, func(detour signalDetour) bool {
+			return len(detour.passes) > 0
+		})
+		result.signalWait = &SignalWait{Matched: matched}
+		if len(path.passes) > 0 {
+			plannedSamples = slices.Clone(baseline)
+			result.signalWait.PlannedSeconds = applySignalWaits(plannedSamples, nil, nil, path, nil).Seconds()
+		}
+		if matched {
+			result.signalWait.ActualSeconds = applySignalWaits(samples, before, after, path, detours).Seconds()
+		}
+	}
+
+	slotStart := func(i int) time.Time {
+		if len(before[i]) > 0 {
+			return before[i][0].At
+		}
+		return samples[i].At
+	}
+	for _, e := range events {
+		if !e.motion() {
+			continue
+		}
+		from, to := samples[e.first].At, slotStart(e.end)
+		if e.Kind == EventDelay {
+			from, to = from.Add(-e.Duration), from
+		}
+		label(e.Kind, from, to)
+		if e.Kind == EventDeviation {
+			label(EventReturn, to, to)
+		}
 	}
 
 	random := rand.New(rand.NewPCG(cfg.Seed, cfg.Seed^0x9e3779b97f4a7c15))
@@ -199,17 +249,15 @@ func generateScenario(route *model.Route, graph *roadnet.Graph, cfg ScenarioConf
 		}
 		sample.Position = shift(sample.Position, meters*math.Cos(angle), meters*math.Sin(angle))
 	}
-	slotStart := func(i int) time.Time {
-		if len(before[i]) > 0 {
-			return before[i][0].At
-		}
-		return samples[i].At
-	}
 	// Evaluate the planned service time after applying motion, before any GPS
 	// corruption, using fixed tolerances independent of the detector rules.
 	reference := scenarioReferenceSchedule()
 	for i, stop := range checkpoints {
 		slot := int(stop.Planned.Sub(cfg.PlannedAt) / SampleInterval)
+		if plannedSamples != nil {
+			stop.Planned = plannedSamples[slot].At
+			checkpoints[i] = stop
+		}
 		arrival := slotStart(slot)
 		delta := arrival.Sub(stop.Planned)
 		var kind string

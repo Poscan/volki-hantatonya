@@ -52,28 +52,41 @@ func NewSignalMatcher(graph *roadnet.Graph, signals []osm.Node) *SignalMatcher {
 // Match uses exact incoming edges for graph routes and a narrow, direction-aware
 // projection for imported routes whose coordinates need not follow graph nodes.
 func (m *SignalMatcher) Match(route *model.Route, imported bool) {
+	route.Signals = m.matchLine(route.Line, imported, nil)
+}
+
+// MatchDetour uses the directed road edges, including the first edge when
+// the detour starts partway along it. A crossing at the end retains its distance.
+func (m *SignalMatcher) MatchDetour(line geo.Polyline, firstEdgeFrom geo.Point) []model.SignalPass {
+	return m.matchLine(line, false, &firstEdgeFrom)
+}
+
+func (m *SignalMatcher) matchLine(line geo.Polyline, project bool, detourFrom *geo.Point) []model.SignalPass {
 	type pass struct {
 		distance float64
 		id       int64
 	}
-	route.Signals = nil
-	if len(m.edges) == 0 || route.Length() <= 0 {
-		return
+	if len(m.edges) == 0 || line.Length() <= 0 {
+		return nil
 	}
 	const maxOffsetM = 5
 	const maxBearingDiff = 35
 	var passes []pass
-	for i := 1; i < len(route.Line.Points); i++ {
-		a, b := route.Line.Points[i-1], route.Line.Points[i]
-		distance := route.Line.Cum[i]
-		for _, id := range m.edges[[2]geo.Point{a, b}] {
+	for i := 1; i < len(line.Points); i++ {
+		a, b := line.Points[i-1], line.Points[i]
+		distance := line.Cum[i]
+		incoming := a
+		if i == 1 && detourFrom != nil {
+			incoming = *detourFrom
+		}
+		for _, id := range m.edges[[2]geo.Point{incoming, b}] {
 			passes = append(passes, pass{distance, id})
 		}
-		if !imported || a == b {
+		if !project || a == b {
 			continue
 		}
 
-		box := lineBBox(route.Line.Points[i-1:i+1], maxOffsetM)
+		box := lineBBox(line.Points[i-1:i+1], maxOffsetM)
 		for point, approaches := range m.at {
 			if !box.Contains(point) {
 				continue
@@ -89,7 +102,7 @@ func (m *SignalMatcher) Match(route *model.Route, imported bool) {
 			}
 			for _, approach := range approaches {
 				if bearingDifference(heading, approach.bearing) <= maxBearingDiff {
-					d := route.Line.Cum[i-1] + t*(distance-route.Line.Cum[i-1])
+					d := line.Cum[i-1] + t*(distance-line.Cum[i-1])
 					passes = append(passes, pass{d, approach.id})
 				}
 			}
@@ -97,7 +110,7 @@ func (m *SignalMatcher) Match(route *model.Route, imported bool) {
 	}
 
 	for i := range passes {
-		if passes[i].distance == route.Length() {
+		if detourFrom == nil && passes[i].distance == line.Length() {
 			passes[i].distance = 0
 		}
 	}
@@ -107,11 +120,18 @@ func (m *SignalMatcher) Match(route *model.Route, imported bool) {
 		}
 		return cmp.Compare(a.id, b.id)
 	})
+	var matched []model.SignalPass
 	for _, p := range passes {
-		if n := len(route.Signals); n == 0 || route.Signals[n-1].Distance != p.distance {
-			route.Signals = append(route.Signals, model.SignalPass{Distance: p.distance, Offset: trafficsignal.Offset(p.id)})
+		if n := len(matched); n == 0 || matched[n-1].Distance != p.distance {
+			matched = append(matched, model.SignalPass{Distance: p.distance, Offset: trafficsignal.Offset(p.id)})
 		}
 	}
+	return matched
+}
+
+// IsSignal reports a known signal on a drivable incoming approach.
+func (m *SignalMatcher) IsSignal(point geo.Point) bool {
+	return len(m.at[point]) > 0
 }
 
 func bearingDifference(a, b float64) float64 {

@@ -18,8 +18,10 @@ import (
 	"surgut-transit/internal/repository/memory"
 	"surgut-transit/internal/repository/runhistory"
 	"surgut-transit/internal/roadnet"
+	"surgut-transit/internal/service/egts"
 	"surgut-transit/internal/service/routes"
 	"surgut-transit/internal/service/simulator"
+	"surgut-transit/internal/service/trackmatch"
 	"surgut-transit/internal/service/transit"
 	"surgut-transit/pkg/geo"
 	"surgut-transit/pkg/grpc/gateway"
@@ -37,6 +39,11 @@ func Run(ctx context.Context, cfg *Config) error {
 	runs, err := runhistory.Open(cfg.RunHistoryDir)
 	if err != nil {
 		return fmt.Errorf("open run history: %w", err)
+	}
+
+	gpsMatcher, err := trackmatch.New(cfg.OSRM)
+	if err != nil {
+		return err
 	}
 
 	// Дорожная сеть OSM: из кэша или из Overpass
@@ -115,7 +122,6 @@ func Run(ctx context.Context, cfg *Config) error {
 
 	// Эмуляция движения
 	sim := simulator.New(cfg.Simulation, routeRepo, vehicleRepo, seed.PlateRegion, log)
-	go sim.Run(ctx)
 
 	network := model.Network{
 		BBox:      cfg.OSM.BBox,
@@ -146,7 +152,8 @@ func Run(ctx context.Context, cfg *Config) error {
 		AddServices(
 			gateway.NewPrefixGateway("/api",
 				transitgrpc.NewTransitHandler(transitSvc),
-				transithttp.NewDemo(routeRepo, runs, log, graph),
+				transithttp.NewDemo(routeRepo, runs, log, graph).WithSignalMatcher(matcher),
+				transithttp.NewTrackMatching(gpsMatcher, runs, log),
 				transithttp.NewScenarioDemo(routeRepo, graph),
 				transithttp.NewTrafficSignals(data.TrafficSignalsLoaded, signals),
 			).
@@ -155,6 +162,25 @@ func Run(ctx context.Context, cfg *Config) error {
 			gateway.NewStaticService("/app", web),
 		)
 
+	if cfg.EGTS.Enabled {
+		sender, err := egts.NewSender(cfg.EGTS, sim.CurrentSnapshot().Vehicles, log)
+		if err != nil {
+			return err
+		}
+		egtsCtx, stop := context.WithCancel(ctx)
+		snapshots, unsubscribe := sim.Subscribe()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			defer unsubscribe()
+			sender.Run(egtsCtx, snapshots)
+		}()
+		defer func() {
+			stop()
+			<-done
+		}()
+	}
+	go sim.Run(ctx)
 	return srv.Run(ctx)
 }
 

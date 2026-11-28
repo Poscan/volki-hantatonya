@@ -18,6 +18,7 @@ type fleetScenarioRequest struct {
 	StartIntervalSeconds *int                `json:"startIntervalSeconds"`
 	Departures           *[]string           `json:"departures"`
 	Seed                 uint64              `json:"seed"`
+	TrafficSignals       bool                `json:"trafficSignals"`
 	RandomGPSGaps        bool                `json:"randomGPSGaps"`
 	Events               []fleetEventRequest `json:"events"`
 	Rules                fleetRulesRequest   `json:"rules"`
@@ -60,7 +61,10 @@ func (d *Demo) streamScenario(w http.ResponseWriter, r *http.Request, _ map[stri
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	demo, err := assessment.NewScenarioFleetRun(config.routes, config.departures, d.graph, events, req.Seed, req.Rules.resolve())
+	options := assessment.FleetScenarioOptions{
+		TrafficSignals: req.TrafficSignals, SignalMatcher: d.signalMatcher,
+	}
+	demo, err := assessment.NewScenarioFleetRun(config.routes, config.departures, d.graph, events, req.Seed, req.Rules.resolve(), options)
 	if err != nil {
 		status := http.StatusBadRequest
 		if errors.Is(err, assessment.ErrNoDetour) {

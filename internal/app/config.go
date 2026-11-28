@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"time"
 
+	"surgut-transit/internal/service/egts"
 	"surgut-transit/internal/service/simulator"
+	"surgut-transit/internal/service/trackmatch"
 	"surgut-transit/pkg/config"
 	"surgut-transit/pkg/geo"
 	"surgut-transit/pkg/grpc/server"
@@ -20,8 +22,11 @@ type Config struct {
 	OSM           osm.Config       `yaml:"osm"`
 	Routes        RoutesConfig     `yaml:"routes"`
 	Simulation    simulator.Config `yaml:"simulation"`
+	EGTS          egts.Config      `yaml:"egts"`
 	Logger        logger.Config    `yaml:"logger"`
 	RunHistoryDir string           `yaml:"run_history_dir"`
+
+	OSRM trackmatch.Config `yaml:"osrm"`
 }
 
 // Источники маршрутов.
@@ -61,6 +66,7 @@ func LoadConfig(path string) (*Config, error) {
 		},
 		Routes:     RoutesConfig{Source: RoutesOSM, VehiclesPerRoute: 3},
 		Simulation: simulator.Config{Tick: time.Second, SpeedFactor: 1},
+		EGTS:       egts.DefaultConfig(),
 		Logger:     logger.Config{Level: "info", Format: "json"},
 	}
 
@@ -75,6 +81,10 @@ func LoadConfig(path string) (*Config, error) {
 		return nil, fmt.Errorf("routes.source must be %q or %q, got %q", RoutesOSM, RoutesSeed, cfg.Routes.Source)
 	}
 	if err := cfg.OSM.Validate(); err != nil {
+		return nil, err
+	}
+
+	if err := cfg.EGTS.Validate(); err != nil {
 		return nil, err
 	}
 

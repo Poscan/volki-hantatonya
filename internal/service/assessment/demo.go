@@ -53,6 +53,23 @@ func Demo(route *model.Route, scenario string, start time.Time, threshold float6
 }
 
 func generateTrip(route *model.Route, scenario string, start time.Time) ([]Checkpoint, []Sample, []Event) {
+	checkpoints, samples := generateBaseline(route, start, nil)
+	labels := []Event{}
+	if scenario == Incidents {
+		samples, labels = inject(samples, route.Line)
+		// The scenario moves scheduled arrivals by the same fixed delay as the
+		// departure. Label them from the plan, before checking GPS arrivals.
+		for i, stop := range checkpoints {
+			arrival := stop.Planned.Add(demoDelay)
+			labels = append(labels, Event{Kind: LateArrivalKind, From: arrival, To: arrival, StopIndex: &i})
+		}
+		sort.SliceStable(labels, func(i, j int) bool { return labels[i].From.Before(labels[j].From) })
+	}
+	return checkpoints, samples, labels
+}
+
+// Movement slots stay on the five-second clock before waits or event effects.
+func generateBaseline(route *model.Route, start time.Time, distances *[]float64) ([]Checkpoint, []Sample) {
 	var stops []checkpoint
 	for _, stop := range route.Stops {
 		stops = append(stops, checkpoint{stop.Name, stop.Distance})
@@ -68,31 +85,23 @@ func generateTrip(route *model.Route, scenario string, start time.Time) ([]Check
 	var samples []Sample
 	distance, offset := 0.0, time.Duration(0)
 	for _, stop := range stops {
-		samples = appendLeg(samples, route.Line, distance, stop.distance, start.Add(offset))
+		samples = appendLeg(samples, route.Line, distance, stop.distance, start.Add(offset), distances)
 		last := samples[len(samples)-1]
 		checkpoints = append(checkpoints, Checkpoint{Name: stop.name, Position: last.Position, Planned: last.At})
 		for i := 1; i <= 3; i++ {
 			last.At = last.At.Add(SampleInterval)
 			samples = append(samples, last)
+			if distances != nil {
+				*distances = append(*distances, stop.distance)
+			}
 		}
 		distance, offset = stop.distance, last.At.Sub(start)
 	}
-	samples = appendLeg(samples, route.Line, distance, route.Length(), start.Add(offset))
-	labels := []Event{}
-	if scenario == Incidents {
-		samples, labels = inject(samples, route.Line)
-		// The scenario moves scheduled arrivals by the same fixed delay as the
-		// departure. Label them from the plan, before checking GPS arrivals.
-		for i, stop := range checkpoints {
-			arrival := stop.Planned.Add(demoDelay)
-			labels = append(labels, Event{Kind: LateArrivalKind, From: arrival, To: arrival, StopIndex: &i})
-		}
-		sort.SliceStable(labels, func(i, j int) bool { return labels[i].From.Before(labels[j].From) })
-	}
-	return checkpoints, samples, labels
+	samples = appendLeg(samples, route.Line, distance, route.Length(), start.Add(offset), distances)
+	return checkpoints, samples
 }
 
-func appendLeg(samples []Sample, path geo.Polyline, from, to float64, at time.Time) []Sample {
+func appendLeg(samples []Sample, path geo.Polyline, from, to float64, at time.Time, distances *[]float64) []Sample {
 	const metersPerStep = 45
 	steps := max(1, int(math.Ceil((to-from)/metersPerStep)))
 	first := 0
@@ -101,7 +110,11 @@ func appendLeg(samples []Sample, path geo.Polyline, from, to float64, at time.Ti
 	}
 	for i := first; i <= steps; i++ {
 		progress := float64(i) / float64(steps)
-		position, bearing := path.At(from + (to-from)*progress*progress*(3-2*progress))
+		distance := from + (to-from)*progress*progress*(3-2*progress)
+		position, bearing := path.At(distance)
+		if distances != nil {
+			*distances = append(*distances, distance)
+		}
 		speed := (to - from) * 6 * progress * (1 - progress) / float64(steps) / SampleInterval.Seconds()
 		samples = append(samples, Sample{
 			At: at.Add(time.Duration(i) * SampleInterval), Position: position, Bearing: bearing, SpeedKMH: speed * 3.6,

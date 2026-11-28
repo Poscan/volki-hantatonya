@@ -115,6 +115,7 @@ type Report struct {
 	EarlySeconds        int          `json:"earlySeconds"`
 	LateSeconds         int          `json:"lateSeconds"`
 	MinStopFraction     float64      `json:"minStopFraction"`
+	SignalWait          *SignalWait  `json:"signalWait,omitempty"`
 }
 
 // Analyze preserves the single-trip entry point with the default rules and a
@@ -159,7 +160,7 @@ func (a *Analyzer) buildReport(finished bool) Report {
 	cursor := 0
 	for _, stop := range a.checkpoints {
 		result := StopResult{Checkpoint: stop, Status: "missed"}
-		index, next := firstArrival(a.observed, cursor, stop.Position)
+		index, next := firstArrival(a.observed, cursor, stop.Position, a.isSignal)
 		if index >= 0 {
 			cursor = next
 			report.Visited++
@@ -191,7 +192,7 @@ func (a *Analyzer) buildReport(finished bool) Report {
 
 // The first low-speed encounter is measured in stop order. The closest
 // observation in that encounter avoids counting a nearby approach as arrival.
-func firstArrival(samples []Sample, from int, stop geo.Point) (index, next int) {
+func firstArrival(samples []Sample, from int, stop geo.Point, isSignal func(geo.Point) bool) (index, next int) {
 	best, bestDistance := -1, math.Inf(1)
 	for i := from; i < len(samples); i++ {
 		p := samples[i]
@@ -200,7 +201,9 @@ func firstArrival(samples []Sample, from int, stop geo.Point) (index, next int) 
 			return best, i
 		}
 		distance := geo.Distance(p.Position, stop)
-		if distance <= stopRadiusM && p.SpeedKMH <= 3 {
+		// A stop can share the signal's coordinates.
+		if distance <= stopRadiusM && p.SpeedKMH <= 3 &&
+			(distance <= 0.01 || isSignal == nil || !isSignal(p.Position)) {
 			if distance < bestDistance {
 				best, bestDistance = i, distance
 			}

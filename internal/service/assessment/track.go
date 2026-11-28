@@ -14,6 +14,7 @@ type Analyzer struct {
 	streets     []string
 	checkpoints []Checkpoint
 	rules       Rules
+	isSignal    func(geo.Point) bool
 
 	left       Sample
 	pending    Sample

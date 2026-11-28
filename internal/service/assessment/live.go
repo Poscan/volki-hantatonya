@@ -41,6 +41,7 @@ type replayTrip struct {
 	plan           TripPlan
 	samples        []Sample
 	labels         []Event
+	signalWait     *SignalWait
 	analyzer       *Analyzer
 	consumed       int
 	gpsUnavailable bool
@@ -102,6 +103,7 @@ func (d *LiveDemo) Advance(at time.Time) LiveFrame {
 		update := TripUpdate{ID: trip.plan.ID, Status: status, GPSUnavailable: unavailable, Samples: received[first:], Report: report}
 		if finished {
 			update.Status = "completed"
+			update.Report.SignalWait = trip.signalWait
 			update.Injected = trip.labels
 			comparison := CompareTrip(trip.plan.ID, report, received, trip.labels)
 			comparison.Reference = d.reference

@@ -17,15 +17,20 @@ type roadAnchor struct {
 	from, to int32
 }
 
-func applyDetour(graph *roadnet.Graph, planned geo.Polyline, samples []Sample, clearance float64) error {
+type detourGeometry struct {
+	line          geo.Polyline
+	firstEdgeFrom geo.Point
+}
+
+func applyDetour(graph *roadnet.Graph, planned geo.Polyline, samples []Sample, clearance float64, distances []float64) (detourGeometry, error) {
 	if graph == nil {
-		return fmt.Errorf("%w: граф отсутствует", ErrNoDetour)
+		return detourGeometry{}, fmt.Errorf("%w: граф отсутствует", ErrNoDetour)
 	}
 	first, last := &samples[0], &samples[len(samples)-1]
 	start, startOK := anchorOnRoad(graph, *first)
 	end, endOK := anchorOnRoad(graph, *last)
 	if !startOK || !endOK {
-		return fmt.Errorf("%w: нет привязки к направленной дороге в пределах %d м", ErrNoDetour, maxRoadSnapM)
+		return detourGeometry{}, fmt.Errorf("%w: нет привязки к направленной дороге в пределах %d м", ErrNoDetour, maxRoadSnapM)
 	}
 	isAway := func(point geo.Point) bool {
 		distance, _ := nearest(planned.Points, point)
@@ -36,7 +41,7 @@ func applyDetour(graph *roadnet.Graph, planned geo.Polyline, samples []Sample, c
 		return point != start.point && point != end.point && isAway(point)
 	})
 	if err != nil {
-		return fmt.Errorf("%w: нет направленного пути с удалением более %g м", ErrNoDetour, clearance)
+		return detourGeometry{}, fmt.Errorf("%w: нет направленного пути с удалением более %g м", ErrNoDetour, clearance)
 	}
 
 	points := make([]geo.Point, 0, len(steps)+4)
@@ -61,7 +66,7 @@ func applyDetour(graph *roadnet.Graph, planned geo.Polyline, samples []Sample, c
 		}
 	}
 	if via <= 0 || via >= line.Length() {
-		return ErrNoDetour
+		return detourGeometry{}, ErrNoDetour
 	}
 	lastIndex := len(samples) - 1
 	viaIndex := max(1, min(lastIndex-1, int(math.Round(float64(lastIndex)*via/line.Length()))))
@@ -76,11 +81,14 @@ func applyDetour(graph *roadnet.Graph, planned geo.Polyline, samples []Sample, c
 		legLength := endDistance - firstDistance
 		distance := firstDistance + legLength*float64(i-firstIndex)/steps
 		samples[i].Position, samples[i].Bearing = line.At(distance)
+		if distances != nil {
+			distances[i] = distance
+		}
 		if i > 0 && i < lastIndex {
 			samples[i].SpeedKMH = legLength / (steps * SampleInterval.Seconds()) * 3.6
 		}
 	}
-	return nil
+	return detourGeometry{line: line, firstEdgeFrom: graph.Points[start.from]}, nil
 }
 
 func anchorOnRoad(graph *roadnet.Graph, sample Sample) (roadAnchor, bool) {

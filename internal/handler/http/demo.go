@@ -17,6 +17,7 @@ import (
 	"surgut-transit/internal/repository/runhistory"
 	"surgut-transit/internal/roadnet"
 	"surgut-transit/internal/service/assessment"
+	routesvc "surgut-transit/internal/service/routes"
 )
 
 type routes interface {
@@ -25,11 +26,12 @@ type routes interface {
 }
 
 type Demo struct {
-	routes routes
-	graph  *roadnet.Graph
-	runs   *runhistory.Store
-	log    *zerolog.Logger
-	start  time.Time
+	routes        routes
+	signalMatcher *routesvc.SignalMatcher
+	graph         *roadnet.Graph
+	runs          *runhistory.Store
+	log           *zerolog.Logger
+	start         time.Time
 }
 
 func NewDemo(routes routes, runs *runhistory.Store, log *zerolog.Logger, graph *roadnet.Graph) *Demo {
@@ -38,6 +40,11 @@ func NewDemo(routes routes, runs *runhistory.Store, log *zerolog.Logger, graph *
 		routes: routes, graph: graph, runs: runs, log: log,
 		start: time.Date(now.Year(), now.Month(), now.Day(), 8, 0, 0, 0, now.Location()),
 	}
+}
+
+func (d *Demo) WithSignalMatcher(matcher *routesvc.SignalMatcher) *Demo {
+	d.signalMatcher = matcher
+	return d
 }
 
 var surgut = time.FixedZone("Сургут", 5*60*60)

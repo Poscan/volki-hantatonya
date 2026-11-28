@@ -106,6 +106,40 @@ func (s *Store) Get(id string) (assessment.Run, error) {
 	return run, nil
 }
 
+// TripSamples reads only the requested trip's GPS from a completed run.
+func (s *Store) TripSamples(runID, tripID string) ([]assessment.Sample, error) {
+	if !validID(runID) {
+		return nil, fs.ErrNotExist
+	}
+	file, err := os.Open(s.path(runID))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	dec := json.NewDecoder(file)
+	summary, err := readSummary(dec, runID)
+	if err != nil {
+		return nil, err
+	}
+	for range summary.TripCount {
+		var entry struct {
+			Plan struct {
+				ID string `json:"id"`
+			} `json:"plan"`
+			Samples json.RawMessage `json:"samples"`
+		}
+		if err := dec.Decode(&entry); err != nil {
+			return nil, err
+		}
+		if entry.Plan.ID == tripID {
+			var samples []assessment.Sample
+			err := json.Unmarshal(entry.Samples, &samples)
+			return samples, err
+		}
+	}
+	return nil, fs.ErrNotExist
+}
+
 func (s *Store) List() ([]assessment.RunSummary, error) {
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {

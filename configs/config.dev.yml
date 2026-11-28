@@ -27,6 +27,12 @@ osm:
   # сколько раз обойти список зеркал
   attempts: 3
 
+# Пустой URL отключает привязку GPS к дорогам.
+osrm:
+  url: "${OSRM_URL}"
+  max_points: ${OSRM_MAX_POINTS:-100}
+  gps_accuracy_m: ${OSRM_GPS_ACCURACY_M:-15}
+
 routes:
   # osm — реальные автобусные маршруты OpenStreetMap; seed — синтетические кольца
   # (если в OSM маршрутов для bbox нет, берётся seed)
@@ -45,6 +51,14 @@ simulation:
   max_speed_kmh: 60
   seed: ${SIM_SEED:-42}
   random_gps_gaps: ${SIM_RANDOM_GPS_GAPS:-true}
+
+egts:
+  enabled: ${EGTS_ENABLED:-false}
+  address: "${EGTS_ADDRESS}"
+  terminal_id: ${EGTS_TERMINAL_ID:-1}
+  dial_timeout: ${EGTS_DIAL_TIMEOUT:-5s}
+  io_timeout: ${EGTS_IO_TIMEOUT:-5s}
+  reconnect_delay: ${EGTS_RECONNECT_DELAY:-5s}
 
 logger:
   level: ${LOG_LEVEL:-debug}

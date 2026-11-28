@@ -26,7 +26,7 @@ func TestSeededFleetGPSGaps(t *testing.T) {
 	}
 	newRun := func(seed uint64) *LiveDemo {
 		t.Helper()
-		run, err := NewScenarioFleetRun(routes, departures, nil, make([][]ScenarioEvent, len(departures)), seed, DefaultRules())
+		run, err := NewScenarioFleetRun(routes, departures, nil, make([][]ScenarioEvent, len(departures)), seed, DefaultRules(), FleetScenarioOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}

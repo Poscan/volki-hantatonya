@@ -276,7 +276,7 @@ h1 { margin: 0; font-size: 17px; }
 	border-radius: 5px;
 	font: inherit;
 }
-.trip form .trip__toggle { display: flex; align-items: center; gap: 6px; }
+.trip form .trip__toggle:not([hidden]) { display: flex; align-items: center; gap: 6px; }
 .trip form .trip__toggle input { width: auto; }
 .leaflet-tooltip.trip-gps-lost { background-color: #5b4636; border-color: #5b4636; color: #fff; }
 .leaflet-tooltip-top.trip-gps-lost::before { border-top-color: #5b4636; }
@@ -287,6 +287,7 @@ h1 { margin: 0; font-size: 17px; }
 .trip__legend i { display: inline-block; width: 13px; height: 3px; margin-right: 4px; vertical-align: middle; }
 .trip__legend .trip__plan { background: #1565c0; }
 .trip__legend .trip__actual { background: #087e69; }
+.trip__legend .trip__matched { background: #9343b4; }
 .trip__legend .trip__deviation { background: #c6253b; }
 .trip__status, .trip p { margin: 6px 0; font-size: 12px; }
 .trip h2 { margin: 10px 0 4px; font-size: 17px; }

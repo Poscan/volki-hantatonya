@@ -11,6 +11,7 @@
 	let trafficSignalPhases = [];
 	let trafficSignalCycle = 0;
 	let simulationSecond = null;
+	let fleetSecond = null;
 
 	const state = {
 		routes: new Map(), // id -> {route, line, stops: L.LayerGroup, visible, item}
@@ -32,7 +33,10 @@
 	const busLayer = L.layerGroup().addTo(map);
 	const trafficSignalLayer = L.layerGroup().addTo(map);
 	const trafficSignalMarkers = [];
-	const setTripRoutes = attachTripDemo(map, [routeLayer, stopLayer, busLayer]);
+	const setTripRoutes = attachTripDemo(map, [routeLayer, stopLayer, busLayer], (at) => {
+		fleetSecond = at ? Math.floor(Date.parse(at) / 1000) : null;
+		updateTrafficSignals();
+	});
 
 	// ---------- UI ----------
 	const el = (id) => document.getElementById(id);
@@ -80,8 +84,9 @@
 	}
 
 	function trafficSignalPhase(offset) {
-		if (simulationSecond === null || !trafficSignalCycle) return null;
-		let elapsed = ((simulationSecond + offset) % trafficSignalCycle + trafficSignalCycle) % trafficSignalCycle;
+		const second = fleetSecond ?? simulationSecond;
+		if (second === null || !trafficSignalCycle) return null;
+		let elapsed = ((second + offset) % trafficSignalCycle + trafficSignalCycle) % trafficSignalCycle;
 		for (const phase of trafficSignalPhases) {
 			if (elapsed < phase.seconds) return { ...phase, remaining: phase.seconds - elapsed };
 			elapsed -= phase.seconds;
@@ -292,7 +297,7 @@
 		const second = Math.floor(Date.parse(snap.simulation_at) / 1000);
 		if (Number.isFinite(second) && second !== simulationSecond) {
 			simulationSecond = second;
-			updateTrafficSignals();
+			if (fleetSecond === null) updateTrafficSignals();
 		}
 		const now = performance.now();
 		const seen = new Set();

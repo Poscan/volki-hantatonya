@@ -58,6 +58,7 @@ func TestConfiguredFleetThroughGateway(t *testing.T) {
 		detail string
 	}{
 		{"null body", `null`, 400, "JSON"},
+		{"invalid traffic signals", `{"trafficSignals":"true"}`, 400, "JSON"},
 		{"unknown rule", `{"rules":{"lateSecondz":90}}`, 400, "JSON"},
 		{"invalid time", `{"events":[{"trips":[2],"kind":"gps_spike","atSeconds":1}]}`, 400, "кратны"},
 		{"window past finish", `{"events":[{"trips":[2],"kind":"gps_gap","durationSeconds":86400}]}`, 400, "выходит за план"},
@@ -144,8 +145,21 @@ func TestConfiguredFleetThroughGateway(t *testing.T) {
 
 	custom := finish(`{` + settings + `,"rules":{"lateSeconds":90}}`)
 	standard := finish(`{` + settings + `}`)
+	noSignalData := finish(`{` + settings + `,"trafficSignals":true}`)
 	for i, trip := range custom.Trips {
 		control := standard.Trips[i]
+		withSignals := noSignalData.Trips[i]
+		if control.Report.SignalWait != nil || withSignals.Report.SignalWait == nil ||
+			*withSignals.Report.SignalWait != (assessment.SignalWait{}) {
+			t.Fatalf("trip %d: wrong signal reporting without map data", i+1)
+		}
+		withSignals.Report.SignalWait = nil
+		if !reflect.DeepEqual(withSignals.Plan.Checkpoints, control.Plan.Checkpoints) ||
+			!reflect.DeepEqual(withSignals.Report, control.Report) ||
+			!reflect.DeepEqual(withSignals.Injected, control.Injected) ||
+			!reflect.DeepEqual(withSignals.Samples, control.Samples) {
+			t.Fatalf("trip %d: enabling signals without data changed the run", i+1)
+		}
 		if !trip.Report.Passed || trip.Report.LateSeconds != 90 || control.Report.LateSeconds != 60 ||
 			!reflect.DeepEqual(trip.Injected, control.Injected) || !reflect.DeepEqual(trip.Samples, control.Samples) {
 			t.Fatalf("rule change affected scenario or failed to apply for trip %d", i+1)
