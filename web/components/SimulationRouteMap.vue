@@ -3,21 +3,24 @@ import L from 'leaflet';
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { createCityMap, observeMapSize } from '../shared/leaflet-map.js';
 import { createRoadTrafficOverlay } from '../shared/road-traffic.js';
+import { activeClosures, pathBetween } from '../shared/simulation-detour.js';
 import { timelinePoint } from '../shared/simulation-timeline.js';
 
 const props = defineProps({
 	stops: { type: Array, required: true },
 	selected: { type: Array, required: true },
 	plan: Object,
+	basePlan: Object,
+	placingClosure: Boolean,
 	elapsed: { type: Number, required: true },
 	departureAt: String,
 	trafficLayer: Object,
 	trafficClock: Object,
 	fitOptions: { type: Function, required: true },
 });
-const emit = defineEmits(['add']);
+const emit = defineEmits(['add', 'close-road', 'reopen-road']);
 const canvas = ref(null);
-let map, stopLayer, routeLayer, selectionLayer, bus, disconnect, trafficOverlay;
+let map, stopLayer, routeLayer, selectionLayer, closureLayer, bus, disconnect, trafficOverlay;
 const signalRequest = new AbortController();
 const signalMarkers = [];
 const phaseNames = { red: 'Красный', yellow: 'Жёлтый', green: 'Зелёный' };
@@ -36,9 +39,32 @@ function drawStops() {
 	for (const stop of props.stops) {
 		L.circleMarker(coordinates(stop.position), {
 			radius: 5, weight: 1.5, color: '#fff', fillColor: '#25768a', fillOpacity: .9,
-			className: 'simulation-map__stop',
+			className: 'simulation-map__stop', bubblingMouseEvents: false,
 		}).bindTooltip(tooltip(stop.name), { direction: 'top' })
-			.on('click', () => emit('add', stop)).addTo(stopLayer);
+			.on('click', () => clickStop(stop)).addTo(stopLayer);
+	}
+}
+
+function clickStop(stop) {
+	if (props.placingClosure) emit('close-road', stop.position);
+	else emit('add', stop);
+}
+
+function clickMap({ latlng }) {
+	if (props.placingClosure) emit('close-road', { lat: latlng.lat, lon: latlng.lng });
+}
+
+function drawClosures() {
+	if (!map) return;
+	closureLayer.clearLayers();
+	for (const closure of activeClosures(props.plan)) {
+		const label = document.createElement('span');
+		label.textContent = '⛔';
+		L.marker(coordinates(closure.roadPosition), {
+			icon: L.divIcon({ className: 'simulation-map__closure', html: label, iconSize: [26, 26], iconAnchor: [13, 13] }),
+			keyboard: false, zIndexOffset: 900,
+		}).bindTooltip(tooltip('Авария · ' + (closure.roadName || 'дорога без названия') + ' · нажмите, чтобы снять'), { direction: 'top' })
+			.on('click', () => emit('reopen-road', closure.index)).addTo(closureLayer);
 	}
 }
 
@@ -133,12 +159,22 @@ function drawRoute() {
 	const turnaround = props.plan.turnaround?.pathIndex;
 	const outbound = turnaround === undefined ? path : path.slice(0, turnaround + 1);
 	const style = { smoothFactor: 0, interactive: false };
+	if (props.basePlan && props.basePlan !== props.plan) {
+		L.polyline(props.basePlan.path.map(coordinates), {
+			...style, color: '#6b7280', weight: 3, opacity: .7, dashArray: '4 6', className: 'simulation-map__base',
+		}).addTo(routeLayer);
+	}
 	L.polyline(path, { ...style, color: '#fff', weight: 8, opacity: .82 }).addTo(routeLayer);
 	L.polyline(outbound, { ...style, color: '#147aee', weight: 5, className: 'simulation-map__route' }).addTo(routeLayer);
 	if (turnaround !== undefined) {
 		L.polyline(path.slice(turnaround), {
 			...style, color: '#9b3cce', weight: 5, dashArray: '9 7',
 			className: 'simulation-map__return',
+		}).addTo(routeLayer);
+	}
+	for (const { fromSeconds, toSeconds } of props.plan.detours ?? []) {
+		L.polyline(pathBetween(props.plan.path, fromSeconds, toSeconds).map(coordinates), {
+			...style, color: '#f08c00', weight: 6, className: 'simulation-map__detour',
 		}).addTo(routeLayer);
 	}
 	const label = document.createElement('span');
@@ -148,7 +184,7 @@ function drawRoute() {
 		interactive: false, keyboard: false, zIndexOffset: 1000,
 	}).addTo(map);
 	moveBus();
-	fit();
+	if (props.plan === props.basePlan) fit();
 }
 
 function locate(stop) {
@@ -178,10 +214,13 @@ onMounted(() => {
 	routeLayer = L.layerGroup().addTo(map);
 	stopLayer = L.layerGroup().addTo(map);
 	selectionLayer = L.layerGroup().addTo(map);
+	closureLayer = L.layerGroup().addTo(map);
+	map.on('click', clickMap);
 	disconnect = observeMapSize(map);
 	drawStops();
 	drawSelection();
 	drawRoute();
+	drawClosures();
 	map.on('zoomend moveend', () => {
 		canvas.value?.classList.toggle('traffic-signals-compact', map.getZoom() < 14);
 		updateSignals(true);
@@ -198,7 +237,11 @@ onBeforeUnmount(() => {
 });
 watch(() => props.stops, drawStops);
 watch(() => props.selected, drawSelection);
-watch(() => props.plan, drawRoute, { flush: 'post' });
+watch(() => props.plan, () => {
+	drawRoute();
+	drawClosures();
+}, { flush: 'post' });
+watch(() => props.placingClosure, (placing) => canvas.value?.classList.toggle('is-placing-closure', placing));
 watch(() => props.trafficLayer, drawTraffic);
 watch(() => props.trafficClock, updateTraffic);
 watch(() => [props.elapsed, props.departureAt, props.plan], () => {

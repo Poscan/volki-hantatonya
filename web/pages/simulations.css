@@ -344,3 +344,69 @@
 	margin-top: 4px;
 	border-top: 1px solid var(--line);
 }
+
+.simulation-map__closure {
+	display: grid;
+	place-items: center;
+	border: 2px solid #fff;
+	border-radius: 50%;
+	background: #c92a2a;
+	box-shadow: 0 1px 4px #0006;
+	font-size: 14px;
+	cursor: pointer;
+}
+
+.map-workspace__canvas.is-placing-closure,
+.map-workspace__canvas.is-placing-closure .leaflet-interactive {
+	cursor: crosshair;
+}
+
+.simulation-closures {
+	display: grid;
+	gap: 4px;
+	font-size: .84rem;
+}
+
+.simulation-closures p {
+	margin: 0;
+}
+
+.simulation-closures__actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	color: var(--muted);
+}
+
+.simulation-closures ul {
+	display: grid;
+	gap: 2px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.simulation-closures li {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	gap: 6px;
+	overflow-wrap: anywhere;
+}
+
+.simulation-journal li.simulation-journal__event {
+	padding-block: 4px;
+	font-size: .84rem;
+	box-shadow: inset 3px 0 var(--event-color, var(--muted));
+}
+
+.simulation-journal li.simulation-journal__event.is-visited {
+	background: none;
+	opacity: .75;
+}
+
+.simulation-journal__event.is-closure { --event-color: #c92a2a; }
+.simulation-journal__event.is-reopen { --event-color: #2f9e44; }
+.simulation-journal__event.is-detour { --event-color: #f08c00; }
+.simulation-journal__event.is-return { --event-color: #147aee; }
+.simulation-journal__event.is-skipped { --event-color: #868e96; }
