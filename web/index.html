@@ -27,23 +27,55 @@
 
 			<details id="trip-live" class="trip" name="assessment">
 				<summary>Потоковая проверка рейсов</summary>
-				<form id="trip-live-form">
-					<label>Ускорение симуляции
-						<select id="trip-live-speed">
-							<option value="120">120×</option>
-							<option value="600">600× · быстрый прогон</option>
-						</select>
-					</label>
-					<button id="trip-live-run" class="trip__run" type="submit" disabled>Запустить три рейса</button>
-				</form>
+				<button id="trip-live-quick" class="trip__run trip__quick" type="button" disabled>Быстрый прогон · 3 рейса</button>
+				<details id="trip-live-config" class="trip__config" open>
+					<summary>Параметры прогона</summary>
+					<form id="trip-live-form">
+						<div class="trip__fields">
+							<label>Автобусов <input id="trip-live-count" type="number" min="1" max="100" value="100" required></label>
+							<label>Ускорение, × <input id="trip-live-speed" type="number" min="1" max="1000" value="600" required></label>
+						</div>
+						<label>Маршруты
+							<select id="trip-live-routes" multiple size="5" aria-describedby="trip-live-route-hint"></select>
+						</label>
+						<p id="trip-live-route-hint">Без выбора используются все доступные маршруты по очереди.</p>
+						<label>Выезд
+							<select id="trip-live-mode">
+								<option value="interval">Через равные интервалы</option>
+								<option value="schedule">По расписанию</option>
+							</select>
+						</label>
+						<div class="trip__fields" id="trip-live-interval-fields">
+							<label>Первый выезд (Сургут)
+								<input id="trip-live-start" type="datetime-local" step="1" value="2026-01-01T08:00" required>
+							</label>
+							<label>Интервал, с
+								<input id="trip-live-interval" type="number" min="0" max="872" value="0" required>
+							</label>
+						</div>
+						<label id="trip-live-schedule-field" hidden>Расписание (Сургут)
+							<textarea id="trip-live-schedule" rows="4" placeholder="2026-01-01 08:00" aria-describedby="trip-live-schedule-hint" required disabled></textarea>
+							<span id="trip-live-schedule-hint">По одной строке на автобус. Формат ГГГГ-ММ-ДД ЧЧ:ММ. Размах до 24 часов.</span>
+						</label>
+						<button id="trip-live-run" class="trip__run" type="submit" disabled>Запустить прогон</button>
+					</form>
+				</details>
 				<p id="trip-live-status" role="status"></p>
 				<div id="trip-live-result" hidden>
+					<p id="trip-live-id"></p>
+					<progress id="trip-live-bar" aria-label="Завершённые рейсы"></progress>
 					<p id="trip-live-progress"></p>
+					<div class="trip__actions">
+						<button id="trip-live-fit" class="link-btn" type="button">Весь прогон на карте</button>
+						<button id="trip-live-export" class="link-btn" type="button" hidden>Скачать результат JSON</button>
+					</div>
 					<label>Рейс <select id="trip-live-selection"></select></label>
 					<div class="trip__legend">
 						<span><i class="trip__plan"></i>План</span>
 						<span><i class="trip__actual"></i>GPS-трек</span>
 						<span><i class="trip__deviation"></i>Сход</span>
+						<span><i class="trip__finished"></i>Финиш с зачётом</span>
+						<span><i class="trip__deviation"></i>Финиш без зачёта</span>
 					</div>
 					<div id="trip-live-report"></div>
 				</div>

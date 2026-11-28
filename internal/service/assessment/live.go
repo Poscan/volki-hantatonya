@@ -1,7 +1,6 @@
 package assessment
 
 import (
-	"fmt"
 	"time"
 
 	"surgut-transit/internal/model"
@@ -31,10 +30,12 @@ type TripUpdate struct {
 }
 
 type LiveFrame struct {
-	At      time.Time    `json:"at"`
-	Plans   []TripPlan   `json:"plans,omitempty"`
-	Updates []TripUpdate `json:"updates"`
-	Done    bool         `json:"done"`
+	At          time.Time    `json:"at"`
+	Plans       []TripPlan   `json:"plans,omitempty"`
+	Updates     []TripUpdate `json:"updates"`
+	Done        bool         `json:"done"`
+	RunID       string       `json:"runId"`
+	CompletedAt *time.Time   `json:"completedAt,omitempty"`
 }
 
 type replayTrip struct {
@@ -43,45 +44,26 @@ type replayTrip struct {
 	labels   []Event
 	tracker  deviationTracker
 	consumed int
+	final    TripUpdate
 }
 
 type LiveDemo struct {
-	trips   []replayTrip
-	started bool
+	trips       []replayTrip
+	runID       string
+	completedAt time.Time
+	started     bool
+	finished    bool
 }
 
 // NewLiveDemo prepares three independent plans on a shared simulation clock.
-// When fewer than three routes are available, several buses share a route.
 func NewLiveDemo(routes []*model.Route, start time.Time) *LiveDemo {
-	demo := &LiveDemo{}
-	if len(routes) == 0 {
-		return demo
-	}
-	for i, scenario := range []string{Normal, Incidents, Normal} {
-		route := routes[i%len(routes)]
-		checkpoints, samples, labels := generateTrip(route, scenario, start)
-		plan := TripPlan{
-			ID:          fmt.Sprintf("%s-live-%02d", route.ID, i+1),
-			VehicleID:   fmt.Sprintf("live-bus-%02d", i+1),
-			RouteID:     route.ID,
-			RouteNumber: route.Number,
-			Scenario:    scenario,
-			PlannedAt:   start,
-			Path:        route.Line.Points,
-			Checkpoints: checkpoints,
-		}
-		demo.trips = append(demo.trips, replayTrip{
-			plan: plan, samples: samples, labels: labels,
-			tracker: newDeviationTracker(route.Line, route.SegmentStreet, DemoThresholdM),
-		})
-	}
-	return demo
+	return NewFleetRun(routes, []time.Time{start, start, start})
 }
 
 // Advance feeds each newly available observation once. Labels are only read
 // when producing the final comparison.
 func (d *LiveDemo) Advance(at time.Time) LiveFrame {
-	frame := LiveFrame{At: at, Updates: []TripUpdate{}, Done: true}
+	frame := LiveFrame{At: at, Updates: []TripUpdate{}, Done: true, RunID: d.runID}
 	for i := range d.trips {
 		trip := &d.trips[i]
 		if !d.started {
@@ -108,10 +90,16 @@ func (d *LiveDemo) Advance(at time.Time) LiveFrame {
 			update.Status = "completed"
 			update.Injected = trip.labels
 			update.Comparison = trip.compare(report.Deviations, received)
+			trip.final = update
+			trip.final.Samples = received
 		}
 		frame.Updates = append(frame.Updates, update)
 	}
 	d.started = true
+	d.finished = frame.Done
+	if frame.Done && len(d.trips) != 0 {
+		frame.CompletedAt = &d.completedAt
+	}
 	return frame
 }
 

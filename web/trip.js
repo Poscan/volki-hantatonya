@@ -6,6 +6,10 @@ function attachTripDemo(map, liveLayers) {
 	const livePanel = byID('live');
 	const selection = byID('live-selection');
 	const overlay = L.layerGroup().addTo(map);
+	const fleetMarkers = L.layerGroup();
+	const localDateTime = new Intl.DateTimeFormat('ru-RU', {
+		timeZone: 'Asia/Yekaterinburg', dateStyle: 'short', timeStyle: 'medium',
+	});
 	const timeFormat = new Intl.DateTimeFormat('ru-RU', {
 		timeZone: 'Asia/Yekaterinburg', hour: '2-digit', minute: '2-digit', second: '2-digit',
 	});
@@ -26,6 +30,12 @@ function attachTripDemo(map, liveLayers) {
 	let currentTrip;
 	let stream;
 	let liveAt;
+	let runId;
+	let completedAt;
+	let fleetBounds;
+	const countInput = byID('live-count');
+	const intervalInput = byID('live-interval');
+	const schedule = byID('live-schedule');
 	const trips = new Map();
 
 	function node(tag, value, parent) {
@@ -46,7 +56,8 @@ function attachTripDemo(map, liveLayers) {
 		box.replaceChildren();
 		const verdict = node('h2', finished ? (report.passed ? 'Зачёт' : 'Незачёт') : tripStatuses[trip.status], box);
 		if (finished) verdict.className = report.passed ? 'trip__pass' : 'trip__fail';
-		node('p', 'Рейс ' + trip.id + ' · автобус ' + trip.vehicleId, box);
+		const identity = node('p', 'Рейс ' + trip.id + ' · автобус ' + trip.vehicleId, box);
+		identity.className = 'trip__identity';
 		const percent = Math.round(report.visited / report.stops.length * 100);
 		node('p', 'Остановки ' + report.visited + '/' + report.stops.length + ' (' + percent + '%) · сходы ' + report.deviations.length, box);
 		if (trip.status) node('p', 'По плану ' + clock(trip.plannedAt) + ' · GPS-точек ' + trip.telemetry.length + ' · допуск ' + report.thresholdM + ' м', box);
@@ -112,6 +123,7 @@ function attachTripDemo(map, liveLayers) {
 
 	function drawTrip(trip, fit = true) {
 		overlay.clearLayers();
+		if (!trip.status) map.removeLayer(fleetMarkers);
 		for (const layer of liveLayers) map.removeLayer(layer);
 		const plan = L.polyline(trip.path.map(latLng), { color: planColor, weight: 7 }).addTo(overlay);
 		const tracks = [[]];
@@ -134,33 +146,60 @@ function attachTripDemo(map, liveLayers) {
 			L.circleMarker(points[0], { radius: 5, color: deviationColor }).bindTooltip('Начало схода').addTo(overlay);
 			L.circleMarker(points[points.length - 1], { radius: 5, color: deviationColor }).bindTooltip('Конец схода').addTo(overlay);
 		}
-		if (fit) map.fitBounds(plan.getBounds(), {
+		if (fit) fitBounds(plan.getBounds());
+	}
+
+	function fitBounds(bounds) {
+		if (!bounds?.isValid()) return;
+		map.fitBounds(bounds, {
 			paddingTopLeft: [window.innerWidth > 640 ? 350 : 20, 20],
 			paddingBottomRight: [20, window.innerWidth > 640 ? 20 : window.innerHeight * 0.55],
 		});
 	}
 
-	function drawLive(fit) {
+	function busLabel(trip) {
+		return '№ ' + trip.routeNumber + ' · автобус ' + trip.vehicleId.slice(-3);
+	}
+
+	function selectLiveTrip(fit = true) {
+		const trip = trips.get(selection.value);
+		if (!trip) return;
+		showReport(trip, byID('live-report'));
+		drawLive(fit, true);
+	}
+
+	function drawLive(fit = false, redraw = false) {
 		const selected = trips.get(selection.value);
 		if (!selected || !livePanel.open) return;
-		drawTrip(selected, fit);
+		if (redraw) drawTrip(selected, fit);
+		fleetMarkers.addTo(map);
 		for (const trip of trips.values()) {
 			const sample = trip.telemetry.at(-1);
-			if (trip.status !== 'running' || !sample || liveAt - at(sample) > gapMs) continue;
-			L.circleMarker(latLng(sample.position), {
-				radius: trip === selected ? 8 : 6, color: '#fff',
-				fillColor: trip === selected ? trackColor : planColor, fillOpacity: 1,
-			}).bindTooltip(node('span', '№ ' + trip.routeNumber + ' · ' + trip.vehicleId))
-				.on('click', () => {
-					selection.value = trip.id;
-					showReport(trip, byID('live-report'));
-					drawLive(true);
-				}).addTo(overlay);
+			const finished = trip.status === 'completed';
+			if (!sample || (!finished && liveAt - at(sample) > gapMs)) {
+				if (trip.marker) fleetMarkers.removeLayer(trip.marker);
+				continue;
+			}
+			const color = finished ? (trip.report.passed ? trackColor : deviationColor) : planColor;
+			const radius = trip === selected ? 8 : 6;
+			const position = latLng(sample.position);
+			if (!trip.marker) {
+				trip.marker = L.circleMarker(position, { color: '#fff', weight: 2, fillOpacity: 1 })
+					.bindTooltip(node('span', busLabel(trip)))
+					.on('click', () => {
+						selection.value = trip.id;
+						selectLiveTrip();
+					});
+			}
+			trip.marker.setLatLng(position).setRadius(radius).setStyle({ fillColor: color });
+			fleetMarkers.addLayer(trip.marker);
 		}
+		if (selected.marker && fleetMarkers.hasLayer(selected.marker)) selected.marker.bringToFront();
 	}
 
 	function resetMap() {
 		overlay.clearLayers();
+		map.removeLayer(fleetMarkers);
 		for (const layer of liveLayers) layer.addTo(map);
 	}
 
@@ -210,63 +249,157 @@ function attachTripDemo(map, liveLayers) {
 		}
 	});
 	livePanel.addEventListener('toggle', () => {
-		if (livePanel.open) drawLive(true);
-		else if (!panel.open || !currentTrip) resetMap();
+		if (livePanel.open) {
+			if (selection.value) {
+				drawLive(false, true);
+				fitBounds(fleetBounds);
+			} else {
+				resetMap();
+			}
+		} else if (!panel.open || !currentTrip) {
+			resetMap();
+		}
 	});
-	selection.addEventListener('change', () => {
-		showReport(trips.get(selection.value), byID('live-report'));
-		drawLive(true);
+	selection.addEventListener('change', () => selectLiveTrip());
+	byID('live-fit').addEventListener('click', () => fitBounds(fleetBounds));
+
+	function syncScheduleMode() {
+		const useSchedule = byID('live-mode').value === 'schedule';
+		byID('live-interval-fields').hidden = useSchedule;
+		byID('live-start').disabled = useSchedule;
+		intervalInput.disabled = useSchedule;
+		byID('live-schedule-field').hidden = !useSchedule;
+		schedule.disabled = !useSchedule;
+	}
+
+	countInput.addEventListener('input', () => {
+		intervalInput.max = Math.floor(86400 / Math.max(1, Number(countInput.value) - 1));
+		schedule.setCustomValidity('');
 	});
+	schedule.addEventListener('input', () => schedule.setCustomValidity(''));
+	byID('live-mode').addEventListener('change', syncScheduleMode);
+	syncScheduleMode();
+
+	function localDeparture(value) {
+		const local = value.replace(' ', 'T');
+		if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$/.test(local)) return null;
+		const full = local.length === 16 ? local + ':00' : local;
+		const parsed = new Date(full + 'Z');
+		if (!Number.isFinite(+parsed) || parsed.toISOString().slice(0, 19) !== full || parsed.getUTCFullYear() < 1 ||
+			parsed.getUTCFullYear() > 9998) return null;
+		return full + '+05:00';
+	}
 
 	byID('live-form').addEventListener('submit', (event) => {
 		event.preventDefault();
+		const params = new URLSearchParams({ count: countInput.value, speed: byID('live-speed').value });
+		for (const route of byID('live-routes').selectedOptions) params.append('route_id', route.value);
+		if (!schedule.disabled) {
+			const departures = schedule.value.trim().split(/\r?\n/).map((line) => localDeparture(line.trim()));
+			const times = departures.map(Date.parse);
+			if (departures.length !== Number(countInput.value) || departures.some((value) => !value) ||
+				Math.max(...times) - Math.min(...times) > 86400000) {
+				schedule.setCustomValidity('Укажите время выезда для каждого автобуса. Размах расписания — до 24 часов.');
+				schedule.reportValidity();
+				return;
+			}
+			for (const departure of departures) params.append('departure', departure);
+		} else {
+			const start = byID('live-start');
+			const departure = localDeparture(start.value);
+			if (!departure) {
+				byID('live-status').textContent = 'Укажите дату первого выезда с годом от 1 до 9998.';
+				return;
+			}
+			params.set('start_at', departure);
+			params.set('start_interval_s', intervalInput.value);
+		}
+		startFleet(params);
+	});
+	byID('live-quick').addEventListener('click', () => startFleet(new URLSearchParams({ speed: '600' })));
+
+	function startFleet(params) {
+		byID('live-config').open = false;
 		stream?.close();
 		trips.clear();
+		fleetMarkers.clearLayers();
+		fleetBounds = L.latLngBounds([]);
+		runId = completedAt = undefined;
 		selection.replaceChildren();
 		byID('live-result').hidden = true;
+		byID('live-export').hidden = true;
 		resetMap();
 		const status = byID('live-status');
 		status.textContent = 'Подключаемся к симуляции…';
-		const source = new EventSource('/api/v1/demo/trips/stream?speed=' + byID('live-speed').value);
+		const source = new EventSource('/api/v1/demo/trips/stream?' + params);
 		stream = source;
 		source.onmessage = ({ data }) => {
 			if (stream !== source) return;
 			const frame = JSON.parse(data);
 			liveAt = Date.parse(frame.at);
 			if (frame.plans) {
+				runId = frame.runId;
+				byID('live-id').textContent = 'Прогон ' + runId;
+				byID('live-bar').max = frame.plans.length;
 				for (const plan of frame.plans) {
 					const option = new Option('', plan.id);
-					trips.set(plan.id, { ...plan, option, telemetry: [] });
+					trips.set(plan.id, { plan, ...plan, option, telemetry: [] });
 					selection.add(option);
+					for (const point of plan.path) fleetBounds.extend(latLng(point));
 				}
 				status.textContent = 'Симуляция запущена';
 			}
 			for (const { id, samples, ...update } of frame.updates) {
 				const trip = trips.get(id);
 				trip.telemetry.push(...samples);
+				trip.lastUpdate = update;
 				Object.assign(trip, update);
 				const result = trip.status === 'completed' ? (trip.report.passed ? 'Зачёт' : 'Незачёт') : tripStatuses[trip.status];
-				trip.option.text = '№ ' + trip.routeNumber + ' · ' + trip.vehicleId + ' · ' + result;
+				trip.option.text = busLabel(trip) + ' · ' + result;
 			}
-			const completed = [...trips.values()].filter((trip) => trip.status === 'completed').length;
-			byID('live-progress').textContent = clock(frame.at) + ' · завершено ' + completed + '/' + trips.size;
-			if (frame.updates.some(({ id }) => id === selection.value)) {
-				showReport(trips.get(selection.value), byID('live-report'));
+			const totals = { waiting: 0, running: 0, completed: 0, passed: 0 };
+			for (const trip of trips.values()) {
+				totals[trip.status]++;
+				if (trip.report.passed) totals.passed++;
 			}
+			byID('live-bar').value = totals.completed;
+			byID('live-progress').textContent = clock(frame.at) + ' · завершено ' + totals.completed + '/' + trips.size +
+				' · в пути ' + totals.running + ' · ожидают ' + totals.waiting +
+				' · зачёт ' + totals.passed + ' · незачёт ' + (totals.completed - totals.passed);
+			const selectedChanged = frame.updates.some(({ id }) => id === selection.value);
+			if (selectedChanged) showReport(trips.get(selection.value), byID('live-report'));
 			byID('live-result').hidden = false;
-			drawLive(Boolean(frame.plans));
+			drawLive(false, selectedChanged);
+			if (frame.plans && livePanel.open) fitBounds(fleetBounds);
 			if (frame.done) {
 				source.close();
 				stream = undefined;
-				status.textContent = 'Прогон завершён';
+				completedAt = frame.completedAt;
+				status.textContent = 'Прогон завершён · ' + localDateTime.format(new Date(completedAt)) + ' (Сургут, время симуляции)';
+				byID('live-export').hidden = false;
 			}
 		};
 		source.onerror = () => {
 			if (stream !== source) return;
 			source.close();
 			stream = undefined;
-			status.textContent = 'Поток прерван. Запустите рейсы заново.';
+			status.textContent = 'Поток прерван. Запустите новый прогон.';
 		};
+	}
+
+	byID('live-export').addEventListener('click', () => {
+		if (!completedAt) return;
+		const result = { runId, completedAt, plans: [], trips: [] };
+		for (const { plan, telemetry, lastUpdate } of trips.values()) {
+			result.plans.push(plan);
+			result.trips.push({ id: plan.id, ...lastUpdate, samples: telemetry });
+		}
+		const url = URL.createObjectURL(new Blob([JSON.stringify(result)], { type: 'application/json' }));
+		const download = document.createElement('a');
+		download.href = url;
+		download.download = runId + '.json';
+		download.click();
+		setTimeout(() => URL.revokeObjectURL(url), 1000);
 	});
 
 	byID('form').addEventListener('submit', async (event) => {
@@ -301,8 +434,11 @@ function attachTripDemo(map, liveLayers) {
 
 	return function setRoutes(routes) {
 		const select = byID('route');
-		select.replaceChildren(...routes.map((route) => new Option('№ ' + route.number + ' · ' + route.name, route.id)));
+		const options = routes.map((route) => new Option('№ ' + route.number + ' · ' + route.name, route.id));
+		select.replaceChildren(...options);
+		byID('live-routes').replaceChildren(...options.map((option) => new Option(option.text, option.value)));
 		byID('run').disabled = !routes.length;
 		byID('live-run').disabled = !routes.length;
+		byID('live-quick').disabled = !routes.length;
 	};
 }

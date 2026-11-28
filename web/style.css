@@ -234,7 +234,7 @@ h1 { margin: 0; font-size: 17px; }
 .trip form, .trip form label { display: grid; gap: 4px; }
 .trip form { gap: 8px; margin-top: 8px; }
 .trip form label { font-size: 12px; }
-.trip form input, .trip select {
+.trip form input, .trip select, .trip textarea {
 	min-width: 0;
 	width: 100%;
 	padding: 5px 6px;
@@ -259,3 +259,13 @@ h1 { margin: 0; font-size: 17px; }
 .trip li .link-btn { text-align: left; }
 .trip__pass { color: var(--ok); }
 .trip__fail { color: var(--err); }
+
+.trip [hidden] { display: none; }
+.trip__quick, .trip__config { margin-top: 8px; }
+.trip__config > summary { font-size: 13px; }
+.trip__fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.trip__fields:has(input[type="datetime-local"]) { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+.trip textarea { resize: vertical; }
+.trip progress { width: 100%; accent-color: #1565c0; }
+.trip__legend .trip__finished { background: #087e69; }
+#trip-live-id, .trip__identity { overflow-wrap: anywhere; }

@@ -73,21 +73,16 @@ func (d *Demo) serve(w http.ResponseWriter, r *http.Request, _ map[string]string
 }
 
 func (d *Demo) stream(w http.ResponseWriter, r *http.Request, _ map[string]string) {
-	speed := 120
-	if value := r.URL.Query().Get("speed"); value != "" {
-		parsed, err := strconv.Atoi(value)
-		if err != nil || parsed < 1 || parsed > 1000 {
-			http.Error(w, "Ускорение должно быть от 1 до 1000", http.StatusBadRequest)
-			return
-		}
-		speed = parsed
+	config, err := d.fleetConfig(r.URL.RawQuery)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
 	}
-	routes := d.routes.FindAll()
-	if len(routes) == 0 {
+	if len(config.routes) == 0 {
 		http.Error(w, "Нет маршрутов для симуляции", http.StatusNotFound)
 		return
 	}
-	demo := assessment.NewLiveDemo(routes, liveStart)
+	demo := assessment.NewFleetRun(config.routes, config.departures)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Accel-Buffering", "no")
@@ -95,7 +90,7 @@ func (d *Demo) stream(w http.ResponseWriter, r *http.Request, _ map[string]strin
 	const interval = 200 * time.Millisecond
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	for at := liveStart; ; at = at.Add(interval * time.Duration(speed)) {
+	for at := config.startAt; ; at = at.Add(interval * time.Duration(config.speed)) {
 		frame := demo.Advance(at)
 		data, err := json.Marshal(frame)
 		if err != nil {
