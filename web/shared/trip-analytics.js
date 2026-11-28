@@ -1,3 +1,5 @@
+import { analyticsSeries } from './analytics-series.js';
+
 const surgutOffset = '+05:00';
 const surgutOffsetMs = 5 * 60 * 60 * 1000;
 
@@ -43,5 +45,56 @@ export function buildTripAnalytics(trip, { start, end }) {
 		periodDeviationCount: deviations.filter((event) => event.inPeriod).length,
 		earlyCount: allStops.filter((stop) => stop.status === 'early').length,
 		lateCount: allStops.filter((stop) => stop.status === 'late').length,
+	};
+}
+
+const iso = (time) => new Date(time).toISOString();
+
+export function tripAnalyticsExport(result, verdict) {
+	const {
+		trip, start, end, stops, deviations, lastPlannedStop, lastActualStop,
+		totalStops, plannedStops, visited, periodDeviationCount,
+	} = result;
+	const percent = (count, total) => total ? count / total * 100 : null;
+	const { report } = trip;
+
+	return {
+		source: 'simulation',
+		period: { from: iso(start), to: iso(end), timeZone: 'Asia/Yekaterinburg' },
+		trip: {
+			id: trip.id, vehicleId: trip.vehicleId, plate: trip.plate,
+			routeId: trip.routeId, routeNumber: trip.routeNumber,
+			startedAt: trip.startedAt, finishedAt: trip.finishedAt ?? null,
+			observedAt: trip.observedAt, partial: trip.partial,
+		},
+		timing: {
+			plannedDepartureAt: trip.plannedAt ?? null,
+			firstGPSAt: trip.firstObservedAt ?? null, lastGPSAt: trip.lastObservedAt ?? null,
+			lastPlannedStopAt: lastPlannedStop ?? null, lastActualStopAt: lastActualStop ?? null,
+		},
+		visits: {
+			trip: { visited: report.visited, total: totalStops, percent: percent(report.visited, totalStops) },
+			period: { visited, total: plannedStops, percent: percent(visited, plannedStops) },
+		},
+		rules: {
+			thresholdM: report.thresholdM, minDeviationSeconds: report.minDeviationSeconds,
+			earlySeconds: report.earlySeconds, lateSeconds: report.lateSeconds, minStopFraction: report.minStopFraction,
+		},
+		verdict,
+		stops,
+		deviationCountInPeriod: periodDeviationCount,
+		deviations,
+		charts: analyticsSeries(result).map(({ series, bands, ...panel }) => ({
+			...panel,
+			series: series.map(({ points, ...line }) => ({
+				...line,
+				points: points.map(({ time, ...point }) => ({ at: iso(time), ...point })),
+			})),
+			bands: bands?.map(({ intervals, ...band }) => ({
+				...band,
+				intervals: intervals.filter((interval) => interval.end >= start && interval.start <= end)
+					.map((interval) => ({ from: iso(Math.max(start, interval.start)), to: iso(Math.min(end, interval.end)) })),
+			})),
+		})),
 	};
 }

@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue';
 import TripAnalyticsCharts from './TripAnalyticsCharts.vue';
+import { tripAnalyticsExport } from '../shared/trip-analytics.js';
 import { localDateTime, seconds, stopStatuses, wholeMeters } from '../shared/format.js';
 
 const props = defineProps({ result: { type: Object, required: true } });
@@ -39,8 +40,29 @@ const reasons = computed(() => {
 	if (totalStops && visited / totalStops < minStopFraction) {
 		items.push('Посещено ' + percent(visited, totalStops) + ' остановок при минимуме ' + percentFormat.format(minStopFraction) + '.');
 	}
-	return items.length ? items : ['В архиве сохранён незачёт без данных для определения причины.'];
+	return items.length ? items : ['Симуляция зафиксировала незачёт без указания причины.'];
 });
+
+const pendingReason = computed(() => trip.value.partial
+	? 'Автобус уже был на маршруте при старте симуляции. Отчёт охватывает наблюдаемый фрагмент.'
+	: 'Итоговый вердикт появится после завершения рейса.');
+
+function downloadReport() {
+	const data = tripAnalyticsExport(props.result, {
+		passed: hasVerdict.value ? report.value.passed : null,
+		status: status.value,
+		reasons: hasVerdict.value ? reasons.value : [pendingReason.value],
+	});
+	const blob = new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json' });
+	const url = URL.createObjectURL(blob);
+	const link = document.createElement('a');
+	link.href = url;
+	link.download = 'trip-' + trip.value.id + '.json';
+	document.body.append(link);
+	link.click();
+	link.remove();
+	window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 </script>
 
 <template>
@@ -50,7 +72,10 @@ const reasons = computed(() => {
 				<h2 id="analytics-report-title">Рейс {{ trip.id }}</h2>
 				<p>Автобус <strong>{{ trip.vehicleId }}</strong> ({{ trip.plate }}) · маршрут <strong>{{ trip.routeNumber }}</strong></p>
 			</div>
-			<ElTag :type="hasVerdict ? (report.passed ? 'success' : 'danger') : 'info'">{{ status }}</ElTag>
+			<div class="analytics-report-actions">
+				<ElTag :type="hasVerdict ? (report.passed ? 'success' : 'danger') : 'info'">{{ status }}</ElTag>
+				<ElButton size="small" native-type="button" @click="downloadReport">Скачать отчёт (JSON)</ElButton>
+			</div>
 		</div>
 		<p class="analytics-note">Период {{ date(result.start) }} — {{ date(result.end) }} (UTC+5)</p>
 
@@ -137,7 +162,6 @@ const reasons = computed(() => {
 				<li v-for="reason in reasons" :key="reason">{{ reason }}</li>
 			</ul>
 		</template>
-		<p v-else-if="trip.partial" class="analytics-note">Автобус уже был на маршруте при старте симуляции. Отчёт охватывает только наблюдаемый фрагмент, итогового вердикта по нему нет.</p>
-		<p v-else class="analytics-note">Итоговый вердикт появится после завершения рейса.</p>
+		<p v-else class="analytics-note">{{ pendingReason }}</p>
 	</section>
 </template>

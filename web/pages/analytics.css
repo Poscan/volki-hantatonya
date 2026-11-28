@@ -56,6 +56,13 @@
 	overflow-wrap: anywhere;
 }
 
+.analytics-report-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
 .analytics-report-heading p {
 	margin: 6px 0 0;
 }
