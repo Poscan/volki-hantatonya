@@ -101,6 +101,9 @@ func (d *Demo) stream(w http.ResponseWriter, r *http.Request, _ map[string]strin
 }
 
 func (d *Demo) serveFleet(w http.ResponseWriter, r *http.Request, config fleetConfig, demo *assessment.LiveDemo) {
+	if config.gpsGapSeed != nil {
+		demo.AddRandomGPSGaps(*config.gpsGapSeed)
+	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Accel-Buffering", "no")
@@ -108,7 +111,8 @@ func (d *Demo) serveFleet(w http.ResponseWriter, r *http.Request, config fleetCo
 	const interval = 200 * time.Millisecond
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	for at := config.startAt; ; at = at.Add(interval * time.Duration(config.speed)) {
+	step := interval * time.Duration(config.speed)
+	for at := config.startAt; ; at = demo.NextFrameAt(at, step) {
 		if r.Context().Err() != nil {
 			return
 		}

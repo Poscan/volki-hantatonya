@@ -6,6 +6,7 @@
 
 	const API = '/api/v1';
 	const STOPS_MIN_ZOOM = 14;
+	const gpsUnavailableLabel = 'GPS недоступен';
 	const TRAFFIC_SIGNAL_PHASES = [
 		{ color: 'red', label: 'Красный', seconds: 30 },
 		{ color: 'green', label: 'Зелёный', seconds: 26 },
@@ -262,13 +263,14 @@
 
 	function popupHTML(v) {
 		const route = state.routes.get(v.route_id);
-		const status = v.status === 'at_stop' ? 'стоит на остановке' : 'в пути';
+		const status = v.gps_unavailable ? gpsUnavailableLabel + ' · последняя известная позиция' :
+			v.status === 'at_stop' ? 'стоит на остановке' : 'в пути';
 		return `<div class="popup">
 			<b>№ ${escapeHTML(v.route_number)}</b> · ${escapeHTML(v.plate)}
 			<table>
 				<tr><td>Маршрут</td><td>${escapeHTML(route ? route.route.name : v.route_id)}</td></tr>
 				<tr><td>Статус</td><td>${status}</td></tr>
-				<tr><td>Скорость</td><td>${Math.round(v.speed_kmh || 0)} км/ч</td></tr>
+				<tr><td>Скорость</td><td>${v.gps_unavailable ? '—' : Math.round(v.speed_kmh || 0) + ' км/ч'}</td></tr>
 				<tr><td>${v.status === 'at_stop' ? 'Остановка' : 'Следующая'}</td><td>${escapeHTML(v.next_stop_name || '—')}</td></tr>
 				<tr><td>Круг</td><td>${(v.laps || 0) + 1}, пройдено ${Math.round((v.progress || 0) * 100)}%</td></tr>
 			</table>
@@ -281,7 +283,11 @@
 		if (visible && !busLayer.hasLayer(bus.marker)) busLayer.addLayer(bus.marker);
 		if (!visible && busLayer.hasLayer(bus.marker)) busLayer.removeLayer(bus.marker);
 		const root = bus.marker.getElement() && bus.marker.getElement().querySelector('.bus');
-		if (root) root.classList.toggle('is-dimmed', !!state.activeRoute && state.activeRoute !== bus.data.route_id);
+		if (root) {
+			root.classList.toggle('is-dimmed', !!state.activeRoute && state.activeRoute !== bus.data.route_id);
+			root.classList.toggle('is-stopped', !bus.data.gps_unavailable && bus.data.status === 'at_stop');
+			root.classList.toggle('is-gps-unavailable', Boolean(bus.data.gps_unavailable));
+		}
 	}
 
 	function applySnapshot(snap) {
@@ -305,9 +311,11 @@
 				state.buses.set(v.id, bus);
 				busLayer.addLayer(marker);
 			} else {
-				// продолжаем анимацию с текущей отрисованной точки
-				bus.from = bus.marker.getLatLng();
-				bus.fromBearing = bus.current ?? bus.toBearing;
+				// Do not interpolate across a gap in received positions.
+				const gap = v.gps_unavailable || bus.data.gps_unavailable;
+				if (gap) bus.marker.setLatLng(to);
+				bus.from = gap ? to : bus.marker.getLatLng();
+				bus.fromBearing = gap ? bearing : (bus.current ?? bus.toBearing);
 				bus.to = to;
 				bus.toBearing = bearing;
 				bus.t0 = now;
@@ -316,8 +324,15 @@
 				if (bus.marker.isPopupOpen()) bus.marker.setPopupContent(popupHTML(v));
 			}
 
-			const root = bus.marker.getElement() && bus.marker.getElement().querySelector('.bus');
-			if (root) root.classList.toggle('is-stopped', v.status === 'at_stop');
+			const unavailable = Boolean(v.gps_unavailable);
+			if (unavailable && !bus.gpsUnavailable) {
+				bus.marker.bindTooltip(gpsUnavailableLabel, {
+					permanent: true, direction: 'top', offset: [0, -13], className: 'trip-gps-lost',
+				});
+			} else if (!unavailable && bus.gpsUnavailable) {
+				bus.marker.unbindTooltip();
+			}
+			bus.gpsUnavailable = unavailable;
 			applyBusVisibility(bus);
 		}
 
@@ -332,11 +347,14 @@
 	}
 
 	function updateStats(vehicles) {
-		const moving = vehicles.filter((v) => v.status !== 'at_stop');
+		const moving = vehicles.filter((v) => !v.gps_unavailable && v.status !== 'at_stop');
+		const unavailable = vehicles.filter((v) => v.gps_unavailable).length;
 		const avg = moving.length ? moving.reduce((s, v) => s + (v.speed_kmh || 0), 0) / moving.length : 0;
 		el('stat-buses').textContent = vehicles.length;
 		el('stat-moving').textContent = moving.length;
 		el('stat-speed').textContent = Math.round(avg) + ' км/ч';
+		el('stat-gps-panel').hidden = unavailable === 0;
+		el('stat-gps').textContent = unavailable;
 	}
 
 	// кратчайший поворот между азимутами

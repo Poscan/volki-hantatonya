@@ -145,6 +145,8 @@ message Vehicle {
   // Доля пройденного круга, 0..1
   double progress = 11;
   int32 laps = 12;
+  // При потере GPS передаются последние доступные координаты.
+  bool gps_unavailable = 13;
 }
 
 message ListVehiclesRequest {

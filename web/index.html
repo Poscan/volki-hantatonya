@@ -57,6 +57,13 @@
 							<textarea id="trip-live-schedule" rows="4" placeholder="2026-01-01 08:00" aria-describedby="trip-live-schedule-hint" required disabled></textarea>
 							<span id="trip-live-schedule-hint">По одной строке на автобус. Формат ГГГГ-ММ-ДД ЧЧ:ММ. Размах до 24 часов.</span>
 						</label>
+						<label class="trip__toggle">
+							<input id="trip-live-random-gps" type="checkbox">
+							<span>Случайное пропадание GPS</span>
+						</label>
+						<label id="trip-live-gps-seed-field" hidden>Seed
+							<input id="trip-live-gps-seed" type="text" inputmode="numeric" pattern="[0-9]{1,20}" value="42" required disabled>
+						</label>
 						<button id="trip-live-run" class="trip__run" type="submit" disabled>Запустить прогон</button>
 					</form>
 				</details>
@@ -113,6 +120,7 @@
 				<div><dt>Автобусов</dt><dd id="stat-buses">—</dd></div>
 				<div><dt>В движении</dt><dd id="stat-moving">—</dd></div>
 				<div><dt>Ср. скорость</dt><dd id="stat-speed">—</dd></div>
+				<div id="stat-gps-panel" class="stats__wide" hidden><dt>GPS недоступен</dt><dd id="stat-gps">0</dd></div>
 			</dl>
 
 			<div class="section-title">

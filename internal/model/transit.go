@@ -64,6 +64,9 @@ type Vehicle struct {
 	// Laps — сколько кругов пройдено
 	Laps      int
 	UpdatedAt time.Time
+
+	// GPSUnavailable — координаты и состояние относятся к последнему приёму GPS.
+	GPSUnavailable bool
 }
 
 // Network — сведения о загруженной дорожной сети.

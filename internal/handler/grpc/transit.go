@@ -107,14 +107,15 @@ func (h *TransitHandler) StreamVehicles(req *pb.StreamVehiclesRequest, stream gr
 
 func (h *TransitHandler) toVehicle(v model.Vehicle) *pb.Vehicle {
 	out := &pb.Vehicle{
-		Id:       v.ID,
-		RouteId:  v.RouteID,
-		Plate:    v.Plate,
-		Position: latLng(v.Position),
-		Bearing:  v.Bearing,
-		SpeedKmh: v.SpeedMS * 3.6,
-		Status:   string(v.Status),
-		Laps:     int32(v.Laps),
+		Id:             v.ID,
+		RouteId:        v.RouteID,
+		Plate:          v.Plate,
+		Position:       latLng(v.Position),
+		Bearing:        v.Bearing,
+		SpeedKmh:       v.SpeedMS * 3.6,
+		Status:         string(v.Status),
+		Laps:           int32(v.Laps),
+		GpsUnavailable: v.GPSUnavailable,
 	}
 	if r, err := h.service.Route(v.RouteID); err == nil {
 		out.RouteNumber = r.Number

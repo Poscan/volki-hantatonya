@@ -21,6 +21,7 @@ function attachTripDemo(map, liveLayers) {
 	const trackColor = '#087e69';
 	const deviationColor = '#c6253b';
 	const gapMs = 15000;
+	const gpsUnavailableLabel = 'GPS недоступен';
 	const stopStatuses = { on_time: 'Вовремя', late: 'Опоздание', early: 'Опережение', missed: 'Пропуск', pending: 'Ожидается' };
 	const tripStatuses = { waiting: 'Ожидание GPS', running: 'В пути', completed: 'Завершён' };
 	const eventNames = {
@@ -32,7 +33,6 @@ function attachTripDemo(map, liveLayers) {
 	let request = 0;
 	let currentTrip;
 	let stream;
-	let liveAt;
 	let runId;
 	let completedAt;
 	let fleetBounds;
@@ -68,10 +68,12 @@ function attachTripDemo(map, liveLayers) {
 		const finished = !trip.status || trip.status === 'completed';
 		const scheduleOpen = box.querySelector('.trip__schedule')?.open;
 		box.replaceChildren();
-		const verdict = node('h2', finished ? (report.passed ? 'Зачёт' : 'Незачёт') : tripStatuses[trip.status], box);
+		const status = trip.gpsUnavailable ? gpsUnavailableLabel : tripStatuses[trip.status];
+		const verdict = node('h2', finished ? (report.passed ? 'Зачёт' : 'Незачёт') : status, box);
 		if (finished) verdict.className = report.passed ? 'trip__pass' : 'trip__fail';
 		const identity = node('p', 'Рейс ' + trip.id + ' · автобус ' + trip.vehicleId, box);
 		identity.className = 'trip__identity';
+		if (trip.gpsUnavailable) node('p', 'Последняя точка GPS · ' + clock(trip.telemetry.at(-1)?.at), box);
 		const percent = Math.round(report.visited / report.stops.length * 100);
 		node('p', 'Остановки ' + report.visited + '/' + report.stops.length + ' (' + percent + '%) · сходы ' + report.deviations.length, box);
 		if (trip.status) node('p', 'По плану ' + clock(trip.plannedAt) + ' · GPS-точек ' + trip.telemetry.length + ' · допуск ' + report.thresholdM + ' м', box);
@@ -204,22 +206,30 @@ function attachTripDemo(map, liveLayers) {
 		for (const trip of trips.values()) {
 			const sample = trip.telemetry.at(-1);
 			const finished = trip.status === 'completed';
-			if (!sample || (!finished && liveAt - at(sample) > gapMs)) {
+			if (!sample) {
 				if (trip.marker) fleetMarkers.removeLayer(trip.marker);
 				continue;
 			}
-			const color = finished ? (trip.report.passed ? trackColor : deviationColor) : planColor;
+			const unavailable = Boolean(trip.gpsUnavailable);
+			const color = unavailable ? '#716458' : finished ? (trip.report.passed ? trackColor : deviationColor) : planColor;
 			const radius = trip === selected ? 8 : 6;
 			const position = latLng(sample.position);
 			if (!trip.marker) {
 				trip.marker = L.circleMarker(position, { color: '#fff', weight: 2, fillOpacity: 1 })
-					.bindTooltip(node('span', busLabel(trip)))
 					.on('click', () => {
 						selection.value = trip.id;
 						selectLiveTrip();
 					});
 			}
-			trip.marker.setLatLng(position).setRadius(radius).setStyle({ fillColor: color });
+			if (trip.markerGPSUnavailable !== unavailable) {
+				const label = unavailable ? busLabel(trip) + ' · ' + gpsUnavailableLabel : busLabel(trip);
+				trip.marker.unbindTooltip().bindTooltip(node('span', label), {
+					direction: 'top', offset: [0, -5], permanent: unavailable,
+					className: unavailable ? 'trip-gps-lost' : '',
+				});
+				trip.markerGPSUnavailable = unavailable;
+			}
+			trip.marker.setLatLng(position).setRadius(radius).setStyle({ fillColor: color, dashArray: unavailable ? '3 2' : null });
 			fleetMarkers.addLayer(trip.marker);
 		}
 		if (selected.marker && fleetMarkers.hasLayer(selected.marker)) selected.marker.bringToFront();
@@ -318,6 +328,16 @@ function attachTripDemo(map, liveLayers) {
 		return full + '+05:00';
 	}
 
+	const randomGPS = byID('live-random-gps');
+	const gpsSeed = byID('live-gps-seed');
+	function syncGPSSeed() {
+		byID('live-gps-seed-field').hidden = !randomGPS.checked;
+		gpsSeed.disabled = !randomGPS.checked;
+	}
+	randomGPS.addEventListener('change', syncGPSSeed);
+	gpsSeed.addEventListener('input', () => gpsSeed.setCustomValidity(''));
+	syncGPSSeed();
+
 	byID('live-form').addEventListener('submit', (event) => {
 		event.preventDefault();
 		const params = new URLSearchParams({ count: countInput.value, speed: byID('live-speed').value });
@@ -342,6 +362,14 @@ function attachTripDemo(map, liveLayers) {
 			params.set('start_at', departure);
 			params.set('start_interval_s', intervalInput.value);
 		}
+		if (randomGPS.checked) {
+			if (BigInt(gpsSeed.value) > 18446744073709551615n) {
+				gpsSeed.setCustomValidity('Максимальное значение seed — 18446744073709551615.');
+				gpsSeed.reportValidity();
+				return;
+			}
+			params.set('gps_gap_seed', gpsSeed.value);
+		}
 		startFleet(params);
 	});
 	byID('live-quick').addEventListener('click', () => startFleet(new URLSearchParams({ speed: '600' })));
@@ -364,7 +392,6 @@ function attachTripDemo(map, liveLayers) {
 		source.onmessage = ({ data }) => {
 			if (stream !== source) return;
 			const frame = JSON.parse(data);
-			liveAt = Date.parse(frame.at);
 			if (frame.plans) {
 				runId = frame.runId;
 				byID('live-id').textContent = 'Прогон ' + runId;
@@ -382,18 +409,21 @@ function attachTripDemo(map, liveLayers) {
 				trip.telemetry.push(...samples);
 				trip.lastUpdate = update;
 				Object.assign(trip, update);
-				const result = trip.status === 'completed' ? (trip.report.passed ? 'Зачёт' : 'Незачёт') : tripStatuses[trip.status];
+				const result = trip.gpsUnavailable ? gpsUnavailableLabel :
+					trip.status === 'completed' ? (trip.report.passed ? 'Зачёт' : 'Незачёт') : tripStatuses[trip.status];
 				trip.option.text = busLabel(trip) + ' · ' + result;
 			}
-			const totals = { waiting: 0, running: 0, completed: 0, passed: 0 };
+			const totals = { waiting: 0, running: 0, completed: 0, passed: 0, gpsUnavailable: 0 };
 			for (const trip of trips.values()) {
 				totals[trip.status]++;
 				if (trip.report.passed) totals.passed++;
+				if (trip.gpsUnavailable) totals.gpsUnavailable++;
 			}
 			byID('live-bar').value = totals.completed;
 			byID('live-progress').textContent = clock(frame.at) + ' · завершено ' + totals.completed + '/' + trips.size +
 				' · в пути ' + totals.running + ' · ожидают ' + totals.waiting +
-				' · зачёт ' + totals.passed + ' · незачёт ' + (totals.completed - totals.passed);
+				' · зачёт ' + totals.passed + ' · незачёт ' + (totals.completed - totals.passed) +
+				(totals.gpsUnavailable ? ' · ' + gpsUnavailableLabel + ' · ' + totals.gpsUnavailable : '');
 			const selectedChanged = frame.updates.some(({ id }) => id === selection.value);
 			if (selectedChanged) showReport(trips.get(selection.value), byID('live-report'));
 			byID('live-result').hidden = false;

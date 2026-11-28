@@ -27,7 +27,8 @@ type Config struct {
 	// MaxSpeedKMH — потолок скорости автобуса
 	MaxSpeedKMH float64 `yaml:"max_speed_kmh"`
 	// Seed — зерно генератора: одинаковое зерно даёт одинаковые номера и движение
-	Seed uint64 `yaml:"seed"`
+	Seed          uint64 `yaml:"seed"`
+	RandomGPSGaps bool   `yaml:"random_gps_gaps"`
 }
 
 func (c Config) withDefaults() Config {
@@ -79,6 +80,8 @@ type bus struct {
 	// temper — множитель скорости водителя, 0.85..1.1
 	temper     float64
 	dwellUntil time.Time
+	gpsLoss    gpsLoss
+	lastGPS    model.Vehicle
 }
 
 // Simulator — эмуляция движения всех автобусов.
@@ -87,6 +90,7 @@ type Simulator struct {
 	vehicles Vehicles
 	logger   *zerolog.Logger
 	rnd      *rand.Rand
+	gps      *gpsOutages
 
 	mu    sync.Mutex
 	buses []*bus
@@ -112,6 +116,10 @@ func New(cfg Config, routes Routes, vehicles Vehicles, plateRegion string, logge
 		rnd:      rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15)),
 		subs:     map[chan Snapshot]struct{}{},
 		simNow:   time.Now(),
+	}
+
+	if cfg.RandomGPSGaps {
+		s.gps = newGPSOutages(seed)
 	}
 
 	plates := newPlateGenerator(s.rnd, plateRegion)
@@ -256,9 +264,15 @@ func nextStopIndex(r *model.Route, d float64) int {
 
 func (s *Simulator) publish(at time.Time) {
 	s.mu.Lock()
+	if s.gps != nil {
+		s.gps.schedule(s.simNow, s.buses)
+	}
 	vehicles := make([]model.Vehicle, 0, len(s.buses))
 	for _, b := range s.buses {
 		v := b.state
+		if s.gps != nil {
+			v = b.gpsObservation(s.simNow)
+		}
 		v.UpdatedAt = at
 		vehicles = append(vehicles, v)
 	}

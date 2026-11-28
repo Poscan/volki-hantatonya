@@ -38,7 +38,8 @@ simulation:
   dwell_min: 10s
   dwell_max: 25s
   max_speed_kmh: 60
-  seed: 42
+  seed: ${SIM_SEED:-42}
+  random_gps_gaps: ${SIM_RANDOM_GPS_GAPS:-true}
 
 logger:
   level: ${LOG_LEVEL:-info}

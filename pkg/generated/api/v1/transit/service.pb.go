@@ -586,10 +586,12 @@ type Vehicle struct {
 	NextStopId   string `protobuf:"bytes,9,opt,name=next_stop_id,json=nextStopId,proto3" json:"next_stop_id,omitempty"`
 	NextStopName string `protobuf:"bytes,10,opt,name=next_stop_name,json=nextStopName,proto3" json:"next_stop_name,omitempty"`
 	// Доля пройденного круга, 0..1
-	Progress      float64 `protobuf:"fixed64,11,opt,name=progress,proto3" json:"progress,omitempty"`
-	Laps          int32   `protobuf:"varint,12,opt,name=laps,proto3" json:"laps,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Progress float64 `protobuf:"fixed64,11,opt,name=progress,proto3" json:"progress,omitempty"`
+	Laps     int32   `protobuf:"varint,12,opt,name=laps,proto3" json:"laps,omitempty"`
+	// При потере GPS передаются последние доступные координаты.
+	GpsUnavailable bool `protobuf:"varint,13,opt,name=gps_unavailable,json=gpsUnavailable,proto3" json:"gps_unavailable,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *Vehicle) Reset() {
@@ -704,6 +706,13 @@ func (x *Vehicle) GetLaps() int32 {
 		return x.Laps
 	}
 	return 0
+}
+
+func (x *Vehicle) GetGpsUnavailable() bool {
+	if x != nil {
+		return x.GpsUnavailable
+	}
+	return false
 }
 
 type ListVehiclesRequest struct {
@@ -900,7 +909,7 @@ const file_v1_transit_service_proto_rawDesc = "" +
 	"\x12ListRoutesResponse\x12)\n" +
 	"\x06routes\x18\x01 \x03(\v2\x11.transit.v1.RouteR\x06routes\"*\n" +
 	"\x0fGetRouteRequest\x12\x17\n" +
-	"\x02id\x18\x01 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\x02id\"\xe4\x02\n" +
+	"\x02id\x18\x01 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\x02id\"\x8d\x03\n" +
 	"\aVehicle\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x19\n" +
 	"\broute_id\x18\x02 \x01(\tR\arouteId\x12!\n" +
@@ -915,7 +924,8 @@ const file_v1_transit_service_proto_rawDesc = "" +
 	"\x0enext_stop_name\x18\n" +
 	" \x01(\tR\fnextStopName\x12\x1a\n" +
 	"\bprogress\x18\v \x01(\x01R\bprogress\x12\x12\n" +
-	"\x04laps\x18\f \x01(\x05R\x04laps\"0\n" +
+	"\x04laps\x18\f \x01(\x05R\x04laps\x12'\n" +
+	"\x0fgps_unavailable\x18\r \x01(\bR\x0egpsUnavailable\"0\n" +
 	"\x13ListVehiclesRequest\x12\x19\n" +
 	"\broute_id\x18\x01 \x01(\tR\arouteId\"2\n" +
 	"\x15StreamVehiclesRequest\x12\x19\n" +

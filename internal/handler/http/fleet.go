@@ -17,6 +17,7 @@ type fleetConfig struct {
 	routes     []*model.Route
 	startAt    time.Time
 	departures []time.Time
+	gpsGapSeed *uint64
 }
 
 func (d *Demo) fleetConfig(rawQuery string) (fleetConfig, error) {
@@ -24,7 +25,18 @@ func (d *Demo) fleetConfig(rawQuery string) (fleetConfig, error) {
 	if err != nil {
 		return fleetConfig{}, fmt.Errorf("Некорректные параметры запроса")
 	}
-	return d.fleetOptions(query)
+	config, err := d.fleetOptions(query)
+	if err != nil {
+		return fleetConfig{}, err
+	}
+	if values, enabled := query["gps_gap_seed"]; enabled {
+		seed, err := strconv.ParseUint(query.Get("gps_gap_seed"), 10, 64)
+		if err != nil || len(values) != 1 {
+			return fleetConfig{}, fmt.Errorf("gps_gap_seed должен быть неотрицательным целым числом")
+		}
+		config.gpsGapSeed = &seed
+	}
+	return config, nil
 }
 
 func (d *Demo) fleetOptions(query url.Values) (fleetConfig, error) {

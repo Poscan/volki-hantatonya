@@ -18,6 +18,7 @@ type fleetScenarioRequest struct {
 	StartIntervalSeconds *int                `json:"startIntervalSeconds"`
 	Departures           *[]string           `json:"departures"`
 	Seed                 uint64              `json:"seed"`
+	RandomGPSGaps        bool                `json:"randomGPSGaps"`
 	Events               []fleetEventRequest `json:"events"`
 	Rules                fleetRulesRequest   `json:"rules"`
 }
@@ -67,6 +68,9 @@ func (d *Demo) streamScenario(w http.ResponseWriter, r *http.Request, _ map[stri
 		}
 		http.Error(w, err.Error(), status)
 		return
+	}
+	if req.RandomGPSGaps {
+		config.gpsGapSeed = &req.Seed
 	}
 	d.serveFleet(w, r, config, demo)
 }

@@ -323,6 +323,10 @@
         "laps": {
           "type": "integer",
           "format": "int32"
+        },
+        "gps_unavailable": {
+          "type": "boolean",
+          "description": "При потере GPS передаются последние доступные координаты."
         }
       }
     },

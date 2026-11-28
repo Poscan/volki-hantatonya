@@ -19,12 +19,13 @@ type TripPlan struct {
 }
 
 type TripUpdate struct {
-	ID         string      `json:"id"`
-	Status     string      `json:"status"`
-	Samples    []Sample    `json:"samples"`
-	Report     Report      `json:"report"`
-	Injected   []Event     `json:"injected,omitempty"`
-	Comparison *Comparison `json:"comparison,omitempty"`
+	ID             string      `json:"id"`
+	Status         string      `json:"status"`
+	GPSUnavailable bool        `json:"gpsUnavailable"`
+	Samples        []Sample    `json:"samples"`
+	Report         Report      `json:"report"`
+	Injected       []Event     `json:"injected,omitempty"`
+	Comparison     *Comparison `json:"comparison,omitempty"`
 }
 
 type LiveFrame struct {
@@ -37,20 +38,22 @@ type LiveFrame struct {
 }
 
 type replayTrip struct {
-	plan     TripPlan
-	samples  []Sample
-	labels   []Event
-	analyzer *Analyzer
-	consumed int
-	final    TripUpdate
+	plan           TripPlan
+	samples        []Sample
+	labels         []Event
+	analyzer       *Analyzer
+	consumed       int
+	gpsUnavailable bool
+	final          TripUpdate
 }
 
 type LiveDemo struct {
-	trips       []replayTrip
-	runID       string
-	completedAt time.Time
-	started     bool
-	finished    bool
+	trips          []replayTrip
+	runID          string
+	completedAt    time.Time
+	gpsTransitions []time.Time
+	started        bool
+	finished       bool
 }
 
 // NewLiveDemo prepares three independent plans on a shared simulation clock.
@@ -66,6 +69,12 @@ func (d *LiveDemo) Advance(at time.Time) LiveFrame {
 		trip := &d.trips[i]
 		if !d.started {
 			frame.Plans = append(frame.Plans, trip.plan)
+			for j := 1; j < len(trip.samples); j++ {
+				prev, next := trip.samples[j-1].At, trip.samples[j].At
+				if next.Sub(prev) > MaxSampleGap {
+					d.gpsTransitions = append(d.gpsTransitions, prev.Add(SampleInterval), next)
+				}
+			}
 		}
 		first := trip.consumed
 		for trip.consumed < len(trip.samples) && !trip.samples[trip.consumed].At.After(at) {
@@ -74,16 +83,22 @@ func (d *LiveDemo) Advance(at time.Time) LiveFrame {
 		}
 		finished := trip.consumed == len(trip.samples)
 		frame.Done = frame.Done && finished
-		if d.started && first == trip.consumed {
+		unavailable := false
+		if trip.consumed > 0 && !finished {
+			prev, next := trip.samples[trip.consumed-1].At, trip.samples[trip.consumed].At
+			unavailable = next.Sub(prev) > MaxSampleGap && !at.Before(prev.Add(SampleInterval))
+		}
+		if d.started && first == trip.consumed && unavailable == trip.gpsUnavailable {
 			continue
 		}
+		trip.gpsUnavailable = unavailable
 		status := "waiting"
 		if trip.consumed > 0 {
 			status = "running"
 		}
 		received := trip.samples[:trip.consumed]
 		report := trip.analyzer.Report(finished)
-		update := TripUpdate{ID: trip.plan.ID, Status: status, Samples: received[first:], Report: report}
+		update := TripUpdate{ID: trip.plan.ID, Status: status, GPSUnavailable: unavailable, Samples: received[first:], Report: report}
 		if finished {
 			update.Status = "completed"
 			update.Injected = trip.labels
