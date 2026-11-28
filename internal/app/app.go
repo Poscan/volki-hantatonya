@@ -123,7 +123,11 @@ func Run(ctx context.Context, cfg *Config) error {
 		).
 		AddStreamInterceptors(pvinterceptor.StreamServerInterceptor(validator)).
 		AddServices(
-			gateway.NewPrefixGateway("/api", transitgrpc.NewTransitHandler(transitSvc), transithttp.NewDemo(routeRepo)).
+			gateway.NewPrefixGateway("/api",
+				transitgrpc.NewTransitHandler(transitSvc),
+				transithttp.NewDemo(routeRepo),
+				transithttp.NewScenarioDemo(routeRepo, graph),
+			).
 				WithMiddlewares(gateway.DisableCORSMiddleware()),
 			gateway.NewSwaggerService(cfg.Env != "prod", asset.OpenAPISpec, asset.OpenAPISpecName),
 			gateway.NewStaticService("/app", web),

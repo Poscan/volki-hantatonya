@@ -175,7 +175,7 @@ func (g *Graph) keepLargestSCC() {
 	}
 	best, bestSize := int32(-1), 0
 	for c, s := range sizes {
-		if s > bestSize {
+		if s > bestSize || (s == bestSize && c < best) {
 			best, bestSize = c, s
 		}
 	}
@@ -306,46 +306,82 @@ type Step struct {
 
 // ShortestPath — путь минимальной стоимости из from в to (Dijkstra).
 func (g *Graph) ShortestPath(from, to int32) ([]Step, error) {
-	if from == to {
+	return g.shortestPath(from, to, nil)
+}
+
+// ShortestPathVia finds the cheapest directed path that visits a node
+// accepted by via, including either endpoint.
+func (g *Graph) ShortestPathVia(from, to int32, via func(int32) bool) ([]Step, error) {
+	return g.shortestPath(from, to, via)
+}
+
+func (g *Graph) shortestPath(from, to int32, via func(int32) bool) ([]Step, error) {
+	n := len(g.Points)
+	size := n
+	source, target := int(from), int(to)
+	var viaStatus []int8
+	if via != nil {
+		// The upper layer represents paths that have already visited a via node.
+		size = 2 * n
+		target += n
+		viaStatus = make([]int8, n)
+		if via(from) {
+			source += n
+		}
+	}
+	if source == target {
 		return nil, nil
 	}
-	n := len(g.Points)
-	dist := make([]float64, n)
-	prev := make([]int32, n)
-	prevEdge := make([]int32, n)
+	dist := make([]float64, size)
+	prev := make([]int, size)
+	prevEdge := make([]int, size)
 	for i := range dist {
 		dist[i] = math.Inf(1)
 		prev[i] = -1
 	}
-	dist[from] = 0
+	dist[source] = 0
 
-	pq := &queue{{node: from}}
+	pq := &queue{{node: source}}
 	for pq.Len() > 0 {
 		cur := heap.Pop(pq).(item)
 		if cur.dist > dist[cur.node] {
 			continue
 		}
-		if cur.node == to {
+		if cur.node == target {
 			break
 		}
-		for ei, e := range g.Out[cur.node] {
+		for ei, e := range g.Out[cur.node%n] {
+			next := int(e.To)
+			if cur.node >= n {
+				next += n
+			} else if via != nil {
+				if viaStatus[next] == 0 {
+					viaStatus[next] = -1
+					if via(e.To) {
+						viaStatus[next] = 1
+					}
+				}
+				if viaStatus[next] > 0 {
+					next += n
+				}
+			}
 			nd := cur.dist + e.Cost
-			if nd < dist[e.To] {
-				dist[e.To] = nd
-				prev[e.To] = cur.node
-				prevEdge[e.To] = int32(ei)
-				heap.Push(pq, item{node: e.To, dist: nd})
+			if nd < dist[next] {
+				dist[next] = nd
+				prev[next] = cur.node
+				prevEdge[next] = ei
+				heap.Push(pq, item{node: next, dist: nd})
 			}
 		}
 	}
-	if prev[to] < 0 {
+	if prev[target] < 0 {
 		return nil, ErrNoPath
 	}
 
 	var steps []Step
-	for v := to; v != from; v = prev[v] {
-		u := prev[v]
-		steps = append(steps, Step{From: u, Edge: g.Out[u][prevEdge[v]]})
+	for v := target; v != source; v = prev[v] {
+		u := prev[v] % n
+		steps = append(steps, Step{From: int32(u), Edge: g.Out[u][prevEdge[v]]})
 	}
 	for i, j := 0, len(steps)-1; i < j; i, j = i+1, j-1 {
 		steps[i], steps[j] = steps[j], steps[i]
@@ -355,7 +391,7 @@ func (g *Graph) ShortestPath(from, to int32) ([]Step, error) {
 }
 
 type item struct {
-	node int32
+	node int
 	dist float64
 }
 
