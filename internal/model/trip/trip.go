@@ -38,7 +38,8 @@ type Summary struct {
 	StartedAt   time.Time  `json:"startedAt"`
 	FinishedAt  *time.Time `json:"finishedAt,omitempty"`
 	// Partial — рейс начат не с начала кольца (автобус уже был на линии)
-	Partial bool `json:"partial"`
+	Partial  bool     `json:"partial"`
+	Problems []string `json:"problems,omitempty"`
 }
 
 // GPSOutage — интервал без GPS.
@@ -50,8 +51,27 @@ type GPSOutage struct {
 // Trip — рейс с планом и наблюдениями.
 type Trip struct {
 	Summary
-	Route       *routemodel.Route
-	Checkpoints []Checkpoint
-	Samples     []Sample
-	Outages     []GPSOutage
+	Route         *routemodel.Route
+	Checkpoints   []Checkpoint
+	Samples       []Sample
+	Outages       []GPSOutage
+	PlannedEvents []PlannedEvent
+}
+
+const (
+	ProblemGPSLoss    = "gps_loss"
+	ProblemGPSNoise   = "gps_noise"
+	ProblemRoadDetour = "road_detour"
+	EventGPSSpike     = "gps_spike"
+)
+
+type PlannedEvent struct {
+	Kind          string    `json:"kind"`
+	From          time.Time `json:"from"`
+	To            time.Time `json:"to"`
+	FromDistanceM float64   `json:"fromDistanceM"`
+	ToDistanceM   float64   `json:"toDistanceM"`
+	Street        string    `json:"street,omitempty"`
+	MaxDistanceM  float64   `json:"maxDistanceM,omitempty"`
+	SkippedStops  []string  `json:"skippedStops,omitempty"`
 }

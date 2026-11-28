@@ -15,6 +15,7 @@ import (
 	"github.com/rs/zerolog"
 
 	routemodel "surgut-transit/internal/model/route"
+	tripmodel "surgut-transit/internal/model/trip"
 	vehiclemodel "surgut-transit/internal/model/vehicle"
 	"surgut-transit/internal/service/traffic"
 )
@@ -33,6 +34,7 @@ type Config struct {
 	// Seed — зерно генератора: одинаковое зерно даёт одинаковые номера и движение
 	Seed          uint64           `yaml:"seed"`
 	RandomGPSGaps bool             `yaml:"random_gps_gaps"`
+	HistoryDays   int              `yaml:"history_days"`
 	StartAt       string           `yaml:"start_at"`
 	Traffic       *traffic.Network `yaml:"-"`
 }
@@ -81,9 +83,11 @@ type Simulator struct {
 	logger *zerolog.Logger
 	rnd    *rand.Rand
 	gps    *gpsOutages
+	seed   uint64
 
-	mu    sync.Mutex
-	buses []*bus
+	mu      sync.Mutex
+	buses   []*bus
+	history []tripmodel.Trip
 	// simNow — время эмуляции: идёт быстрее реального при SpeedFactor > 1
 	simNow time.Time
 
@@ -101,6 +105,7 @@ func New(cfg Config, routes service.RouteRepository, plateRegion string, logger 
 	}
 	s := &Simulator{
 		cfg:    cfg,
+		seed:   seed,
 		logger: logger,
 		rnd:    rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15)),
 		subs:   map[chan vehiclemodel.Snapshot]struct{}{},

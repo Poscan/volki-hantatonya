@@ -43,6 +43,7 @@ simulation:
   # RFC3339, например 2026-11-23T08:00:00+05:00
   start_at: "${SIM_START_AT}"
   random_gps_gaps: ${SIM_RANDOM_GPS_GAPS:-true}
+  history_days: ${SIM_HISTORY_DAYS:-3}
 
 traffic:
   enabled: ${SIM_TRAFFIC_ENABLED:-true}
