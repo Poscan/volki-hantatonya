@@ -81,3 +81,9 @@ type PlannedRoute struct {
 	SkippedStops        []SkippedStop `json:"skippedStops"`
 	Detours             []Detour      `json:"detours"`
 }
+
+type Convoy struct {
+	PlannedRoute
+	Followers       []PlannedRoute `json:"followers"`
+	IntervalSeconds float64        `json:"intervalSeconds"`
+}

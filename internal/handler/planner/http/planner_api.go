@@ -43,8 +43,10 @@ func (h *PlannerAPIHandler) stops(w http.ResponseWriter, _ *http.Request, _ map[
 	helper.WriteJSON(w, struct {
 		Stops                     []plannermodel.Stop `json:"stops"`
 		MaxStops                  int                 `json:"maxStops"`
+		MaxBuses                  int                 `json:"maxBuses"`
+		MaxIntervalSeconds        int                 `json:"maxIntervalSeconds"`
 		TurnRestrictionsAvailable bool                `json:"turnRestrictionsAvailable"`
-	}{h.planner.Stops(), planner.MaxStops, h.planner.TurnRestrictionsAvailable()})
+	}{h.planner.Stops(), planner.MaxStops, planner.MaxBuses, planner.MaxIntervalSeconds, h.planner.TurnRestrictionsAvailable()})
 }
 
 const maxPlanRequestBytes = 16384
@@ -62,6 +64,8 @@ type planRequest struct {
 	DepartureAt string           `json:"departureAt"`
 	UseTraffic  bool             `json:"useTraffic"`
 	Closures    []closureRequest `json:"closures"`
+	Buses       int              `json:"buses"`
+	IntervalSec float64          `json:"intervalSeconds"`
 }
 
 func (r planRequest) closures() []plannermodel.Closure {
@@ -74,6 +78,13 @@ func (r planRequest) closures() []plannermodel.Closure {
 		})
 	}
 	return closures
+}
+
+func (r planRequest) busCount() int {
+	if r.Buses == 0 {
+		return 1
+	}
+	return r.Buses
 }
 
 func (h *PlannerAPIHandler) plan(w http.ResponseWriter, r *http.Request, _ map[string]string) {
@@ -97,7 +108,7 @@ func (h *PlannerAPIHandler) plan(w http.ResponseWriter, r *http.Request, _ map[s
 		departureAt = &parsed
 	}
 
-	plan, err := h.planner.PlanRoundTrip(req.Number, req.StopIDs, departureAt, req.UseTraffic, req.closures())
+	plan, err := h.planner.PlanConvoy(req.Number, req.StopIDs, departureAt, req.UseTraffic, req.closures(), req.busCount(), req.IntervalSec)
 	if err != nil {
 		// фронт показывает текст ошибки пользователю
 		status := http.StatusUnprocessableEntity

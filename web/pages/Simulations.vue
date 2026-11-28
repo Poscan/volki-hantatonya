@@ -23,6 +23,11 @@ const departureDate = ref(new Date(Date.now() + 5 * 3600_000).toISOString().slic
 const departureAt = computed(() => departureDate.value + 'T' + (departure.value || '08:00') + ':00+05:00');
 const query = ref('');
 const maxStops = ref(25);
+const maxBuses = ref(10);
+const maxIntervalMinutes = ref(60);
+const buses = ref(1);
+const intervalMinutes = ref(5);
+const shownBus = ref(0);
 const loadingStops = ref(true);
 const turnsAvailable = ref(false);
 const building = ref(false);
@@ -47,25 +52,35 @@ const matches = computed(() => {
 	return stops.value.filter((stop) =>
 		stop.name.toLocaleLowerCase('ru').replaceAll('ё', 'е').includes(searchTerm.value) || stop.id === searchTerm.value).slice(0, 8);
 });
-const ready = computed(() => Boolean(number.value.trim()) && selected.value.length >= 2 && turnsAvailable.value && departureDate.value && departure.value && !building.value && !trafficLoading.value);
-const finished = computed(() => plan.value && elapsed.value >= plan.value.durationSeconds);
-const turnaround = computed(() => plan.value?.turnaround);
-const returning = computed(() => turnaround.value && elapsed.value >= turnaround.value.departureSeconds);
-const atTerminus = computed(() => turnaround.value && elapsed.value >= turnaround.value.arrivalSeconds && !returning.value);
-const visited = computed(() => started.value ? (plan.value?.stops.filter(({ seconds }) => seconds <= elapsed.value).length ?? 0) : 0);
-const nextStop = computed(() => plan.value?.stops[visited.value || 1]);
-const movement = computed(() => plan.value ? timelinePoint(plan.value.path, elapsed.value) : null);
+const convoyValid = computed(() => Number.isInteger(buses.value) && buses.value >= 1 && buses.value <= maxBuses.value &&
+	(buses.value === 1 || (Number.isInteger(intervalMinutes.value) && intervalMinutes.value >= 1 && intervalMinutes.value <= maxIntervalMinutes.value)));
+const ready = computed(() => Boolean(number.value.trim()) && selected.value.length >= 2 && turnsAvailable.value && departureDate.value && departure.value && convoyValid.value && !building.value && !trafficLoading.value);
+const fleet = computed(() => plan.value ? [plan.value, ...plan.value.followers] : []);
+const intervalSeconds = computed(() => plan.value?.intervalSeconds ?? 0);
+const shown = computed(() => fleet.value[Math.min(shownBus.value, fleet.value.length - 1)] ?? null);
+const shownOffset = computed(() => Math.min(shownBus.value, fleet.value.length - 1) * intervalSeconds.value);
+const shownElapsed = computed(() => Math.max(0, elapsed.value - shownOffset.value));
+const shownStarted = computed(() => started.value && elapsed.value >= shownOffset.value);
+const tripEnd = computed(() => fleet.value.reduce((end, bus, i) => Math.max(end, i * intervalSeconds.value + bus.durationSeconds), 0));
+const finished = computed(() => plan.value && elapsed.value >= tripEnd.value);
+const shownFinished = computed(() => shown.value && shownElapsed.value >= shown.value.durationSeconds);
+const turnaround = computed(() => shown.value?.turnaround);
+const returning = computed(() => turnaround.value && shownElapsed.value >= turnaround.value.departureSeconds);
+const atTerminus = computed(() => turnaround.value && shownElapsed.value >= turnaround.value.arrivalSeconds && !returning.value);
+const visited = computed(() => shownStarted.value ? (shown.value?.stops.filter(({ seconds }) => seconds <= shownElapsed.value).length ?? 0) : 0);
+const nextStop = computed(() => shown.value?.stops[visited.value || 1]);
+const movement = computed(() => shown.value ? timelinePoint(shown.value.path, shownElapsed.value) : null);
 const traveledKm = computed(() => (movement.value?.distanceM ?? 0) / 1000);
 const trafficDelay = computed(() => movement.value?.trafficDelaySeconds ?? 0);
 const trafficBucket = computed(() => Math.floor((Date.parse(departureAt.value) / 1000 + elapsed.value) / 30));
 const trafficTime = computed(() => Number.isFinite(trafficBucket.value) ? trafficClock(trafficBucket.value * 30) : null);
-const waitingForSignal = computed(() => plan.value?.signalWaits.some(({ fromSeconds, toSeconds }) =>
-	elapsed.value >= fromSeconds && elapsed.value < toSeconds));
-const signalWaitSeconds = computed(() => plan.value?.signalWaits.reduce((total, wait) =>
-	total + Math.max(0, Math.min(elapsed.value, wait.toSeconds) - wait.fromSeconds), 0) ?? 0);
+const waitingForSignal = computed(() => shown.value?.signalWaits.some(({ fromSeconds, toSeconds }) =>
+	shownElapsed.value >= fromSeconds && shownElapsed.value < toSeconds));
+const signalWaitSeconds = computed(() => shown.value?.signalWaits.reduce((total, wait) =>
+	total + Math.max(0, Math.min(shownElapsed.value, wait.toSeconds) - wait.fromSeconds), 0) ?? 0);
 const numberFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
 const closures = computed(() => activeClosures(plan.value));
-const incidents = computed(() => detourReport(plan.value, elapsed.value));
+const incidents = computed(() => detourReport(shown.value, shownElapsed.value));
 
 async function loadStops() {
 	catalogError.value = '';
@@ -77,6 +92,8 @@ async function loadStops() {
 		if (lifetime.signal.aborted) return;
 		stops.value = data.stops;
 		maxStops.value = data.maxStops;
+		maxBuses.value = data.maxBuses;
+		maxIntervalMinutes.value = Math.floor(data.maxIntervalSeconds / 60);
 		turnsAvailable.value = data.turnRestrictionsAvailable;
 	} catch {
 		if (!lifetime.signal.aborted) catalogError.value = 'Не удалось загрузить автобусные остановки.';
@@ -114,6 +131,7 @@ function invalidatePlan() {
 	request = undefined;
 	building.value = false;
 	routeError.value = '';
+	shownBus.value = 0;
 	resetPlayback();
 	plan.value = null;
 	basePlan.value = null;
@@ -123,6 +141,7 @@ function routeBody(closureList = []) {
 	return JSON.stringify({
 		number: number.value, stopIds: selected.value.map(({ id }) => id), departureAt: departureAt.value,
 		useTraffic: useTraffic.value, closures: closureRequests(closureList),
+		buses: buses.value, ...(buses.value > 1 ? { intervalSeconds: intervalMinutes.value * 60 } : {}),
 	});
 }
 
@@ -256,7 +275,7 @@ function togglePlayback() {
 	playing.value = true;
 	let previous = performance.now();
 	function advance(now) {
-		elapsed.value = Math.min(plan.value.durationSeconds, elapsed.value + (now - previous) / 1000 * rate.value);
+		elapsed.value = Math.min(tripEnd.value, elapsed.value + (now - previous) / 1000 * rate.value);
 		previous = now;
 		if (finished.value) pause();
 		else frame = requestAnimationFrame(advance);
@@ -264,7 +283,7 @@ function togglePlayback() {
 	frame = requestAnimationFrame(advance);
 }
 
-watch([selected, number, departure, departureDate], invalidatePlan);
+watch([selected, number, departure, departureDate, buses, intervalMinutes], invalidatePlan);
 onMounted(loadStops);
 onBeforeUnmount(() => {
 	lifetime.abort();
@@ -277,30 +296,31 @@ onBeforeUnmount(() => {
 <template>
 	<MapWorkspace title="Симуляции" wide>
 		<template #map="{ fitOptions }">
-			<SimulationRouteMap ref="map" :stops="stops" :selected="selected" :plan="plan" :base-plan="basePlan" :elapsed="elapsed" :departure-at="departureAt"
+			<SimulationRouteMap ref="map" :stops="stops" :selected="selected" :plan="plan" :base-plan="basePlan" :elapsed="elapsed" :departure-at="departureAt" :interval-seconds="intervalSeconds"
 				:placing-closure="placingClosure" :traffic-layer="useTraffic ? trafficLayer : null" :traffic-clock="trafficTime"
 				:fit-options="fitOptions" @add="addStop" @close-road="closeRoad" @reopen-road="reopenRoad" />
 		</template>
 
 		<template v-if="plan" #right>
-			<SimulationTripLog :plan="plan" :visited="visited" :elapsed="elapsed" @locate="map?.locate($event)" />
+			<SimulationTripLog :plan="shown" :visited="visited" :elapsed="shownElapsed" @locate="map?.locate($event)" />
 		</template>
 
 		<template v-if="plan && started" #bottom>
 			<section class="simulation-trip-stats" aria-label="Статистика поездки">
-				<header><strong>Рейс {{ plan.number }}</strong>
-					<span v-if="finished">Завершён</span>
+				<header><strong>Рейс {{ shown.number }}<template v-if="fleet.length > 1"> · автобус {{ shownBus + 1 }} из {{ fleet.length }}</template></strong>
+					<span v-if="!shownStarted">Ещё не выехал</span>
+					<span v-else-if="shownFinished">Завершён</span>
 					<span v-else-if="!playing">Пауза</span>
 					<span v-else-if="waitingForSignal">Ожидание зелёного</span>
 					<span v-else-if="atTerminus">Стоянка на конечной</span>
 					<span v-else>{{ returning ? 'В пути обратно' : 'В пути туда' }}</span>
 				</header>
 				<dl>
-					<div><dt>Остановки</dt><dd>{{ visited }} / {{ plan.stops.length }}</dd></div>
-					<div><dt>Время в пути</dt><dd>{{ elapsedLabel(elapsed) }}</dd></div>
+					<div><dt>Остановки</dt><dd>{{ visited }} / {{ shown.stops.length }}</dd></div>
+					<div><dt>Время в пути</dt><dd>{{ elapsedLabel(shownElapsed) }}</dd></div>
 					<div><dt>Пройдено</dt><dd>{{ numberFormat.format(traveledKm) }} км</dd></div>
 					<div><dt>На светофорах</dt><dd>{{ elapsedLabel(signalWaitSeconds) }}</dd></div>
-					<div v-if="plan.trafficEnabled"><dt>Задержка от трафика</dt><dd>+{{ elapsedLabel(trafficDelay) }}</dd></div>
+					<div v-if="shown.trafficEnabled"><dt>Задержка от трафика</dt><dd>+{{ elapsedLabel(trafficDelay) }}</dd></div>
 					<template v-if="incidents.closures.length">
 						<div><dt>Аварии</dt><dd>{{ incidents.closures.length }}</dd></div>
 						<div><dt>Объезд</dt><dd>{{ detourCost(incidents) }}</dd></div>
@@ -311,10 +331,10 @@ onBeforeUnmount(() => {
 					<li v-for="(closure, index) in incidents.closures" :key="'closure-' + index">
 						<button class="link-btn" type="button" @click="map?.locate({ position: closure.roadPosition })">
 							⛔ {{ closure.roadName || 'Дорога без названия' }}</button>
-						<span>{{ closurePeriod(plan, closure, tripClock) }}</span>
+						<span>{{ closurePeriod(shown, closure, tripClock) }}</span>
 					</li>
 					<li v-for="(detour, index) in incidents.detours" :key="'detour-' + index">
-						<span>Объезд {{ tripClock(plan.departureAt, detour.fromSeconds) }}-{{ tripClock(plan.departureAt, detour.toSeconds) }}</span>
+						<span>Объезд {{ tripClock(shown.departureAt, detour.fromSeconds) }}-{{ tripClock(shown.departureAt, detour.toSeconds) }}</span>
 						<span>{{ detourCost(detour) }}</span>
 					</li>
 					<li v-if="incidents.skippedStops.length">
@@ -335,6 +355,14 @@ onBeforeUnmount(() => {
 				</label>
 				<label class="simulation-form__field">Старт по Сургуту
 					<input v-model="departure" type="time" required>
+				</label>
+			</div>
+			<div class="simulation-departure">
+				<label class="simulation-form__field">Автобусов
+					<input v-model.number="buses" type="number" min="1" :max="maxBuses" step="1" required>
+				</label>
+				<label class="simulation-form__field">Интервал, мин
+					<input v-model.number="intervalMinutes" type="number" min="1" :max="maxIntervalMinutes" step="1" :disabled="buses < 2" required>
 				</label>
 			</div>
 			<label class="simulation-traffic">
@@ -403,7 +431,7 @@ onBeforeUnmount(() => {
 				<h2 id="simulation-preview-title">Рейс {{ plan.number }}</h2>
 				<ElButton link type="primary" native-type="button" @click="map?.fit()">Показать маршрут</ElButton>
 			</header>
-			<p>{{ numberFormat.format(plan.distanceM / 1000) }} км · {{ elapsedLabel(Math.ceil(plan.durationSeconds)) }} · {{ plan.stops.length }} ост.</p>
+			<p>{{ numberFormat.format(shown.distanceM / 1000) }} км · {{ elapsedLabel(Math.ceil(shown.durationSeconds)) }} · {{ shown.stops.length }} ост.</p>
 			<dl v-if="turnaround" class="simulation-directions">
 				<div>
 					<dt>Туда</dt>
@@ -411,16 +439,21 @@ onBeforeUnmount(() => {
 				</div>
 				<div class="simulation-directions__return">
 					<dt>Обратно</dt>
-					<dd>{{ numberFormat.format((plan.distanceM - turnaround.distanceM) / 1000) }} км · {{ elapsedLabel(Math.ceil(plan.durationSeconds - turnaround.departureSeconds)) }}</dd>
+					<dd>{{ numberFormat.format((shown.distanceM - turnaround.distanceM) / 1000) }} км · {{ elapsedLabel(Math.ceil(shown.durationSeconds - turnaround.departureSeconds)) }}</dd>
 				</div>
 			</dl>
-			<p v-if="plan.trafficEnabled">Дополнительное время движения из-за трафика: +{{ elapsedLabel(Math.round(plan.trafficDelaySeconds)) }}.</p>
+			<p v-if="shown.trafficEnabled">Дополнительное время движения из-за трафика: +{{ elapsedLabel(Math.round(shown.trafficDelaySeconds)) }}.</p>
 			<p>Светофоры и их фазы симулируются.</p>
 			<div class="simulation-preview__controls">
 				<ElButton type="primary" size="small" native-type="button" @click="togglePlayback">
 					{{ playing ? 'Пауза' : finished ? 'Повторить рейс' : 'Запустить автобус' }}
 				</ElButton>
 				<ElButton size="small" native-type="button" :disabled="!elapsed" @click="resetPlayback">Сначала</ElButton>
+				<label v-if="fleet.length > 1">Автобус
+					<select v-model.number="shownBus">
+						<option v-for="(_, index) in fleet" :key="index" :value="index">№{{ index + 1 }} · старт {{ tripClock(plan.departureAt, index * intervalSeconds) }}</option>
+					</select>
+				</label>
 				<label>Скорость
 					<select v-model.number="rate">
 						<option v-for="speed in [1, 10, 30, 60]" :key="speed" :value="speed">×{{ speed }}</option>
@@ -449,7 +482,7 @@ onBeforeUnmount(() => {
 					· пропущено остановок: {{ plan.skippedStops.length }}</template>
 				</p>
 			</div>
-			<progress :value="elapsed" :max="plan.durationSeconds" aria-label="Время движения автобуса"></progress>
+			<progress :value="elapsed" :max="tripEnd" aria-label="Время движения автобуса"></progress>
 			<p><time>{{ tripClock(plan.departureAt, elapsed) }}</time><template v-if="finished"> · Рейс завершён</template><template v-else-if="nextStop"> · Далее {{ nextStop.name }}</template></p>
 		</section>
 
