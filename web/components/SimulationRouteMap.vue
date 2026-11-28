@@ -18,13 +18,15 @@ const props = defineProps({
 	placingClosure: Boolean,
 	elapsed: { type: Number, required: true },
 	departureAt: String,
+	intervalSeconds: { type: Number, default: 0 },
 	trafficLayer: Object,
 	trafficClock: Object,
 	fitOptions: { type: Function, required: true },
 });
 const emit = defineEmits(['add', 'close-road', 'reopen-road']);
 const canvas = ref(null);
-let map, stopLayer, routeLayer, selectionLayer, closureLayer, bus, disconnect, trafficOverlay;
+let map, stopLayer, routeLayer, selectionLayer, closureLayer, disconnect, trafficOverlay;
+let buses = [];
 const signalRequest = new AbortController();
 const signalMarkers = [];
 let phases = [], cycle = 0, lastSignalSecond;
@@ -93,8 +95,35 @@ function drawSelection() {
 	}
 }
 
-function moveBus() {
-	if (bus && props.plan) bus.setLatLng(coordinates(timelinePoint(props.plan.path, props.elapsed)));
+function fleetPlans() {
+	return props.plan ? [props.plan, ...(props.plan.followers ?? [])] : [];
+}
+
+function moveBuses() {
+	const plans = fleetPlans();
+	buses.forEach((bus, index) => {
+		const seconds = props.elapsed - index * props.intervalSeconds;
+		bus.setOpacity(seconds < 0 ? 0 : 1);
+		bus.setLatLng(coordinates(timelinePoint(plans[index].path, Math.max(0, seconds))));
+	});
+}
+
+function busIcon(number, count) {
+	const label = document.createElement('span');
+	label.textContent = '🚌';
+	if (count > 1) {
+		const badge = document.createElement('small');
+		badge.textContent = number;
+		label.append(badge);
+	}
+	return L.divIcon({ className: 'simulation-map__bus', html: label, iconSize: [30, 30], iconAnchor: [15, 15] });
+}
+
+function drawBuses() {
+	const plans = fleetPlans();
+	buses = plans.map((busPlan, index) => L.marker(coordinates(busPlan.path[0]), {
+		icon: busIcon(index + 1, plans.length), interactive: false, keyboard: false, zIndexOffset: 1000 - index,
+	}).addTo(map));
 }
 
 async function loadSignals() {
@@ -143,8 +172,8 @@ function fit() {
 function drawRoute() {
 	if (!map) return;
 	routeLayer.clearLayers();
-	bus?.remove();
-	bus = null;
+	for (const bus of buses) bus.remove();
+	buses = [];
 	if (!props.plan) return;
 	const path = props.plan.path.map(coordinates);
 	const turnaround = props.plan.turnaround?.pathIndex;
@@ -163,18 +192,15 @@ function drawRoute() {
 			className: 'simulation-map__return',
 		}).addTo(routeLayer);
 	}
-	for (const { fromSeconds, toSeconds } of props.plan.detours ?? []) {
-		L.polyline(pathBetween(props.plan.path, fromSeconds, toSeconds).map(coordinates), {
-			...style, color: '#f08c00', weight: 6, className: 'simulation-map__detour',
-		}).addTo(routeLayer);
+	for (const busPlan of fleetPlans()) {
+		for (const { fromSeconds, toSeconds } of busPlan.detours ?? []) {
+			L.polyline(pathBetween(busPlan.path, fromSeconds, toSeconds).map(coordinates), {
+				...style, color: '#f08c00', weight: 6, className: 'simulation-map__detour',
+			}).addTo(routeLayer);
+		}
 	}
-	const label = document.createElement('span');
-	label.textContent = '🚌';
-	bus = L.marker(path[0], {
-		icon: L.divIcon({ className: 'simulation-map__bus', html: label, iconSize: [30, 30], iconAnchor: [15, 15] }),
-		interactive: false, keyboard: false, zIndexOffset: 1000,
-	}).addTo(map);
-	moveBus();
+	drawBuses();
+	moveBuses();
 	if (props.plan === props.basePlan) fit();
 }
 
@@ -236,7 +262,7 @@ watch(() => props.placingClosure, (placing) => canvas.value?.classList.toggle('i
 watch(() => props.trafficLayer, drawTraffic);
 watch(() => props.trafficClock, updateTraffic);
 watch(() => [props.elapsed, props.departureAt, props.plan], () => {
-	moveBus();
+	moveBuses();
 	updateSignals();
 });
 </script>
