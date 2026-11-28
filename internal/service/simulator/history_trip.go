@@ -93,7 +93,7 @@ func (r *historyRecorder) driveLap(start time.Time) time.Time {
 	r.trip.record(r.bus.gpsObservation(start), start, false)
 	r.driven = append(r.driven, 0)
 	at := start
-	for r.bus.state.Laps == 0 && at.Sub(start) < maxHistoryTrip {
+	for r.bus.state.Laps == 0 && at.Sub(start) < maxTripDuration {
 		at = at.Add(time.Second)
 		r.engine.advance(r.bus, 1, at)
 		r.bus.gpsLoss = r.lossAt(at)
