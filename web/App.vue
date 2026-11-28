@@ -5,10 +5,7 @@ const route = useRoute();
 const navigation = [
 	{ name: 'map', label: 'Карта' },
 	{ name: 'simulations', label: 'Симуляции' },
-	{ name: 'fleet', label: 'Массовый прогон' },
-	{ name: 'trip', label: 'Один рейс' },
 	{ name: 'analytics', label: 'Аналитика' },
-	{ name: 'history', label: 'История' },
 ];
 </script>
 
@@ -19,8 +16,8 @@ const navigation = [
 			<RouterLink class="app-brand" :to="{ name: 'map' }">Автобусы Сургута</RouterLink>
 			<nav class="app-nav" aria-label="Разделы приложения">
 				<RouterLink v-for="item in navigation" :key="item.name" :to="{ name: item.name }"
-					:class="{ 'is-active': (route.meta.section ?? route.name) === item.name }"
-					:aria-current="(route.meta.section ?? route.name) === item.name ? 'page' : undefined">
+					:class="{ 'is-active': route.name === item.name }"
+					:aria-current="route.name === item.name ? 'page' : undefined">
 					{{ item.label }}
 				</RouterLink>
 			</nav>

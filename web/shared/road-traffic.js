@@ -18,7 +18,7 @@ export function trafficClock(epochSeconds, slotMinutes = 15) {
 	};
 }
 
-export function trafficLevel(profile, clock, influence) {
+function trafficLevel(profile, clock, influence) {
 	const day = (weekend) => weekend ? profile.weekend : profile.weekday;
 	const currentDay = day(clock.weekend);
 	const last = currentDay.length - 1;
@@ -34,7 +34,7 @@ export function trafficLevel(profile, clock, influence) {
 }
 
 export const trafficColors = ['#2db784', '#eea324', '#dc4e58'];
-export function trafficColor(factor) {
+function trafficColor(factor) {
 	const colorRamp = [.98, .90, .72];
 	if (factor >= colorRamp[0]) return trafficColors[0];
 	if (factor <= colorRamp[2]) return trafficColors[2];

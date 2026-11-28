@@ -1,7 +1,5 @@
 env: dev
 
-run_history_dir: ${RUN_HISTORY_DIR:-data/demo-runs}
-
 server:
   host: ${SERVER_HOST:-0.0.0.0}
   # gRPC и REST (gRPC-Gateway) на одном порту
@@ -27,12 +25,6 @@ osm:
   # сколько раз обойти список зеркал
   attempts: 3
 
-# Пустой URL отключает привязку GPS к дорогам.
-osrm:
-  url: "${OSRM_URL}"
-  max_points: ${OSRM_MAX_POINTS:-100}
-  gps_accuracy_m: ${OSRM_GPS_ACCURACY_M:-15}
-
 routes:
   # osm — реальные автобусные маршруты OpenStreetMap; seed — синтетические кольца
   # (если в OSM маршрутов для bbox нет, берётся seed)
@@ -40,6 +32,9 @@ routes:
   # номера маршрутов; пусто — все найденные в OSM
   refs: []
   vehicles_per_route: 3
+  # движение маршрутов и рейсов только по этим классам дорог OSM (дворы и местные проезды
+  # запрещены); пустой список — по всем дорогам
+  allowed_highways: [motorway, motorway_link, trunk, trunk_link, primary, primary_link, secondary, secondary_link, tertiary, tertiary_link, busway]
   additional_geojson: "${ROUTES_GEOJSON_PATH:-configs/routes/surgut-additional-bus-routes.geojson}"
 
 simulation:
@@ -72,3 +67,28 @@ egts:
 logger:
   level: ${LOG_LEVEL:-debug}
   format: console
+
+# Тайлы карты: фронт берёт их у бэкенда (/tiles/{z}/{x}/{y}.png), бэкенд отдаёт
+# из cache_dir, а чего нет — скачивает из upstream и сохраняет.
+# bounds и масштабы совпадают с ограничениями карты фронта (web/shared/leaflet-map.js).
+tiles:
+  upstream: https://tile.openstreetmap.org/{z}/{x}/{y}.png
+  cache_dir: ${TILES_CACHE_DIR:-data/tiles}
+  bounds:
+    south: 61.17
+    west: 73.14
+    north: 61.37
+    east: 73.66
+  min_zoom: 12
+  max_zoom: 17
+  # OSMF просит представиться: приложение и контакт, например "surgut-transit/1.0 (ops@example.com)"
+  user_agent: "${TILES_USER_AGENT:-surgut-transit-simulator/0.1}"
+  max_concurrent: 2
+  timeout: 20s
+  # Прогрев при старте: только обзорные масштабы, уже скачанное не трогается.
+  # Для tile.openstreetmap.org max_zoom не выше 15 и не больше 2 запросов в секунду —
+  # ограничение правил OSMF, в коде оно жёсткое. z16–17 кэшируются по мере просмотра.
+  prefetch:
+    enabled: ${TILES_PREFETCH:-true}
+    max_zoom: 15
+    rate_per_sec: 2

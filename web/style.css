@@ -82,14 +82,6 @@ html, body {
 .stats dt { font-size: 11px; color: var(--muted); }
 .stats dd { margin: 2px 0 0; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
 
-.section-title {
-	display: flex;
-	justify-content: space-between;
-	align-items: baseline;
-	font-weight: 600;
-	margin: 14px 0 6px;
-}
-
 .routes { list-style: none; margin: 0 0 14px; padding: 0; }
 
 .route {
@@ -204,11 +196,9 @@ html, body {
 
 .trip { margin-top: 12px; }
 .trip summary { font-weight: 600; cursor: pointer; }
-.trip form, .trip form label, .trip__history, .trip__history label { display: grid; gap: 4px; }
+.trip form, .trip form label { display: grid; gap: 4px; }
 .trip form { gap: 8px; margin-top: 8px; }
-.trip form label, .trip__history label { font-size: 12px; }
-.trip__history { margin-top: 8px; gap: 8px; }
-.trip__history p:empty { display: none; }
+.trip form label { font-size: 12px; }
 .trip form input, .trip select, .trip textarea {
 	min-width: 0;
 	width: 100%;
@@ -219,41 +209,18 @@ html, body {
 	border-radius: 5px;
 	font: inherit;
 }
-.trip form .trip__toggle:not([hidden]) { display: flex; align-items: center; gap: 6px; }
-.trip form .trip__toggle input { width: auto; }
 .leaflet-tooltip.trip-gps-lost { background-color: #5b4636; border-color: #5b4636; color: #fff; }
 .leaflet-tooltip-top.trip-gps-lost::before { border-top-color: #5b4636; }
-.trip__run { border: 0; border-radius: 6px; padding: 7px; color: #fff; background: #1565c0; font: inherit; cursor: pointer; }
-.trip__run:disabled { opacity: 0.55; cursor: default; }
-.trip__legend, .trip__actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; font-size: 12px; }
-.trip__actions a { color: var(--accent); }
-.trip__legend i { display: inline-block; width: 13px; height: 3px; margin-right: 4px; vertical-align: middle; }
-.trip__legend .trip__plan { background: #1565c0; }
-.trip__legend .trip__actual { background: #087e69; }
-.trip__legend .trip__matched { background: #9343b4; }
-.trip__legend .trip__deviation { background: #c6253b; }
-.trip__status, .trip p { margin: 6px 0; font-size: 12px; }
+.trip p { margin: 6px 0; font-size: 12px; }
 .trip h2 { margin: 10px 0 4px; font-size: 17px; }
-.trip .panel__heading { font-size: 15px; }
 .trip ul { padding-left: 16px; font-size: 12px; }
 .trip li + li { margin-top: 4px; }
 .trip li .link-btn { text-align: left; }
-.trip__pass { color: var(--ok); }
-.trip__fail { color: var(--err); }
 
 .trip [hidden] { display: none; }
-.trip__quick, .trip__config { margin-top: 8px; }
-.trip__config > summary { font-size: 13px; }
-.trip__fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
-.trip__fields:has(input[type="datetime-local"]) { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
-.trip__fieldset { min-width: 0; margin: 0; padding: 8px; border: 1px solid var(--line); border-radius: 6px; }
-.trip__fieldset legend { padding: 0 4px; font-size: 12px; font-weight: 600; }
-.trip__event { display: grid; gap: 8px; margin-bottom: 8px; }
-.trip__event button { justify-self: start; }
 .trip textarea { resize: vertical; }
 .trip progress { width: 100%; accent-color: #1565c0; }
-.trip__legend .trip__finished { background: #087e69; }
-#trip-live-id, .trip__identity { overflow-wrap: anywhere; }
+#trip-live-id { overflow-wrap: anywhere; }
 
 body {
 	--page-bg: #f2f6f8;
@@ -320,26 +287,7 @@ body {
 .card > h2:first-child { margin-top: 0; }
 .card h2 { font-size: 16px; }
 .card h3 { font-size: 14px; }
-.map-key { display: flex; flex-wrap: wrap; gap: 4px 14px; list-style: none; padding: 0; margin: 0; font-size: 12px; }
-.map-key li { display: inline-flex; align-items: center; gap: 5px; }
-.map-key i { width: 13px; height: 3px; border-radius: 2px; }
-.map-key__plan { background: #1565c0; }
-.map-key__track { background: #087e69; }
-.map-key__detour { background: #c6253b; }
-.map-key__match { background: #9343b4; }
-.map-key i.map-key__point { width: 8px; height: 8px; border-radius: 50%; }
-.primary-button {
-	border: 0;
-	border-radius: 6px;
-	padding: 8px 12px;
-	color: #fff;
-	background: #1565c0;
-	font: inherit;
-	cursor: pointer;
-}
-.primary-button:disabled, .link-btn:disabled { opacity: 0.55; cursor: default; }
-.trip-report__comparison { border-top: 1px solid var(--line); margin-top: 10px; }
-.trip-report details + details { margin-top: 8px; }
+.link-btn:disabled { opacity: 0.55; cursor: default; }
 
 @media (max-width: 800px) {
 	.app-header__inner, .app-content { padding-right: 16px; padding-left: 16px; }

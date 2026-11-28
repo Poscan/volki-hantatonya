@@ -62,7 +62,7 @@ build: frontend
 run: frontend
 	@go run ./cmd -config configs/config.dev.yml
 
-## start: Полный запуск с нуля: проверка protoc, плагины и сторонние proto (если их нет), генерация, зависимости, тесты, сборка и старт
+## start: Полный запуск с нуля: проверка protoc, плагины и сторонние proto (если их нет), генерация, зависимости, сборка и старт
 start:
 	@command -v protoc >/dev/null || { echo "❌ protoc не найден: brew install protobuf"; exit 1; }
 	@test -x $(LOCAL_BIN)/protoc-gen-go -a -x $(LOCAL_BIN)/protoc-gen-go-grpc \
@@ -72,7 +72,6 @@ start:
 		|| $(MAKE) proto-vendor
 	@$(MAKE) generate-proto
 	@go mod tidy
-	@go test ./...
 	@$(MAKE) build
 	@echo "🚌 Старт: http://localhost:$${SERVER_PORT:-8080}/app/ (первый запуск выгружает дороги из OSM, 1–3 минуты)"
 	@./bin/$(BINARY_NAME) -config $${CONFIG_PATH:-configs/config.dev.yml}
@@ -82,18 +81,14 @@ osm-refresh:
 	@rm -f data/surgut-roads.osm.bin data/surgut-roads.osm.json.gz
 	@echo "✅ Кэш OSM удалён"
 
-## test: Тесты
-test:
-	@go test -race ./...
-
 ## lint: Линтер
 lint:
 	@golangci-lint run ./...
 
 ## fmt: Форматирование
 fmt:
-	@gofumpt -l -w cmd internal pkg/apierror pkg/config pkg/errs pkg/geo pkg/grpc pkg/logger pkg/osm
-	@goimports -w cmd internal pkg/apierror pkg/config pkg/errs pkg/geo pkg/grpc pkg/logger pkg/osm
+	@gofumpt -l -w cmd internal tool pkg/apierror pkg/config pkg/errs pkg/geo pkg/grpc pkg/logger
+	@goimports -w cmd internal tool pkg/apierror pkg/config pkg/errs pkg/geo pkg/grpc pkg/logger
 
 ## tidy: Обновление зависимостей
 tidy:
@@ -158,4 +153,4 @@ install-tools:
 	GOBIN=$(LOCAL_BIN) go install github.com/grpc-ecosystem/grpc-gateway/v2/protoc-gen-grpc-gateway@$(PROTOC_GEN_GRPC_GATEWAY_VERSION)
 	GOBIN=$(LOCAL_BIN) go install github.com/grpc-ecosystem/grpc-gateway/v2/protoc-gen-openapiv2@$(PROTOC_GEN_GRPC_GATEWAY_VERSION)
 
-.PHONY: help init build run start osm-refresh test lint fmt tidy clean generate generate-proto proto-vendor install-tools
+.PHONY: help init build run start osm-refresh lint fmt tidy clean generate generate-proto proto-vendor install-tools

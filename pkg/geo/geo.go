@@ -123,3 +123,34 @@ func (p Polyline) At(d float64) (Point, float64) {
 
 	return Lerp(a, b, t), Bearing(a, b)
 }
+
+// ProjectToSegment — проекция p на отрезок a→b в локальной плоской системе:
+// доля t ∈ [0,1], расстояние до отрезка, м, и сторона (>0 слева, <0 справа).
+func ProjectToSegment(a, b, p Point) (t, offset, side float64) {
+	k := math.Cos(rad(a.Lat))
+	toXY := func(q Point) (float64, float64) {
+		return rad(q.Lon-a.Lon) * earthRadiusM * k, rad(q.Lat-a.Lat) * earthRadiusM
+	}
+	bx, by := toXY(b)
+	px, py := toXY(p)
+
+	if l2 := bx*bx + by*by; l2 > 0 {
+		t = math.Max(0, math.Min(1, (px*bx+py*by)/l2))
+	}
+	dx, dy := px-t*bx, py-t*by
+
+	return t, math.Hypot(dx, dy), bx*py - by*px
+}
+
+// LineBBox — рамка точек с запасом marginM: быстрый отсев далёких объектов.
+func LineBBox(pts []Point, marginM float64) BBox {
+	b := BBox{South: pts[0].Lat, North: pts[0].Lat, West: pts[0].Lon, East: pts[0].Lon}
+	for _, p := range pts {
+		b.South, b.North = math.Min(b.South, p.Lat), math.Max(b.North, p.Lat)
+		b.West, b.East = math.Min(b.West, p.Lon), math.Max(b.East, p.Lon)
+	}
+	dLat := deg(marginM / earthRadiusM)
+	dLon := dLat / math.Cos(rad(b.South))
+
+	return BBox{South: b.South - dLat, North: b.North + dLat, West: b.West - dLon, East: b.East + dLon}
+}

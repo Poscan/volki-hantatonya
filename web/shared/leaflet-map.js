@@ -15,15 +15,17 @@ export function createCityMap(canvas) {
 		maxBoundsViscosity: 1,
 	}).setView(cityCenter, 13);
 	L.control.zoom({ position: 'topright' }).addTo(map);
-	L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+	// Тайлы отдаёт бэкенд из своего кэша на диске (сам ходит в OpenStreetMap
+	// за недостающими). Границы и масштабы выше совпадают с tiles в configs/*.yml —
+	// это проверяет internal/app/config_test.go.
+	L.tileLayer('/tiles/{z}/{x}/{y}.png', {
 		minZoom,
 		maxZoom,
 		noWrap: true,
+		bounds: cityBounds,
 		updateWhenIdle: true,
 		updateWhenZooming: false,
 		keepBuffer: 2,
-		crossOrigin: 'anonymous',
-		referrerPolicy: 'strict-origin-when-cross-origin',
 		attribution: '&copy; участники <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
 	}).addTo(map);
 	return map;

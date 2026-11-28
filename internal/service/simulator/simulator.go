@@ -10,9 +10,12 @@ import (
 	"sync"
 	"time"
 
+	"surgut-transit/internal/service"
+
 	"github.com/rs/zerolog"
 
-	"surgut-transit/internal/model"
+	routemodel "surgut-transit/internal/model/route"
+	vehiclemodel "surgut-transit/internal/model/vehicle"
 	"surgut-transit/internal/service/traffic"
 )
 
@@ -61,41 +64,23 @@ const (
 	stopApproachM = 0.5
 )
 
-// Routes — откуда брать маршруты.
-type Routes interface {
-	FindAll() []*model.Route
-}
-
-// Vehicles — куда сохранять положения.
-type Vehicles interface {
-	SaveAll(vehicles []model.Vehicle)
-}
-
-// Snapshot — положения всех автобусов на момент At.
-type Snapshot struct {
-	At           time.Time
-	SimulationAt time.Time
-	Vehicles     []model.Vehicle
-}
-
 type bus struct {
-	state model.Vehicle
-	route *model.Route
+	state vehiclemodel.Vehicle
+	route *routemodel.Route
 	// temper — множитель скорости водителя, 0.85..1.1
 	temper     float64
 	dwellUntil time.Time
 	gpsLoss    gpsLoss
-	lastGPS    model.Vehicle
-	trips      []Trip
+	lastGPS    vehiclemodel.Vehicle
+	trips      []tripState
 }
 
 // Simulator — эмуляция движения всех автобусов.
 type Simulator struct {
-	cfg      Config
-	vehicles Vehicles
-	logger   *zerolog.Logger
-	rnd      *rand.Rand
-	gps      *gpsOutages
+	cfg    Config
+	logger *zerolog.Logger
+	rnd    *rand.Rand
+	gps    *gpsOutages
 
 	mu    sync.Mutex
 	buses []*bus
@@ -103,24 +88,23 @@ type Simulator struct {
 	simNow time.Time
 
 	subMu sync.Mutex
-	subs  map[chan Snapshot]struct{}
-	last  Snapshot
+	subs  map[chan vehiclemodel.Snapshot]struct{}
+	last  vehiclemodel.Snapshot
 }
 
 // New выпускает автобусы на линии: на каждом маршруте — равномерно по кольцу.
-func New(cfg Config, routes Routes, vehicles Vehicles, plateRegion string, logger *zerolog.Logger) *Simulator {
+func New(cfg Config, routes service.RouteRepository, plateRegion string, logger *zerolog.Logger) *Simulator {
 	cfg = cfg.withDefaults()
 	seed := cfg.Seed
 	if seed == 0 {
 		seed = 42
 	}
 	s := &Simulator{
-		cfg:      cfg,
-		vehicles: vehicles,
-		logger:   logger,
-		rnd:      rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15)),
-		subs:     map[chan Snapshot]struct{}{},
-		simNow:   time.Now(),
+		cfg:    cfg,
+		logger: logger,
+		rnd:    rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15)),
+		subs:   map[chan vehiclemodel.Snapshot]struct{}{},
+		simNow: time.Now(),
 	}
 
 	if cfg.StartAt != "" {
@@ -139,12 +123,12 @@ func New(cfg Config, routes Routes, vehicles Vehicles, plateRegion string, logge
 			b := &bus{
 				route:  r,
 				temper: 0.85 + s.rnd.Float64()*0.25,
-				state: model.Vehicle{
+				state: vehiclemodel.Vehicle{
 					ID:       r.ID + "-b" + strconv.Itoa(i+1),
 					RouteID:  r.ID,
 					Plate:    plates.next(),
 					Distance: start,
-					Status:   model.VehicleMoving,
+					Status:   vehiclemodel.VehicleMoving,
 					NextStop: nextStopIndex(r, start),
 				},
 			}
@@ -183,7 +167,7 @@ func (s *Simulator) Run(ctx context.Context) {
 }
 
 // Advance publishes a snapshot after one synchronous step in virtual time.
-func (s *Simulator) Advance(dt time.Duration) Snapshot {
+func (s *Simulator) Advance(dt time.Duration) vehiclemodel.Snapshot {
 	s.Step(dt.Seconds())
 	s.publish(time.Now())
 	return s.CurrentSnapshot()
@@ -220,14 +204,14 @@ func (s *Simulator) advance(b *bus, dt float64, at time.Time) {
 		return
 	}
 
-	if b.state.Status == model.VehicleAtStop {
+	if b.state.Status == vehiclemodel.VehicleAtStop {
 		if at.Before(b.dwellUntil) {
 			b.state.SpeedMS = 0
 			s.place(b, at)
 
 			return
 		}
-		b.state.Status = model.VehicleMoving
+		b.state.Status = vehiclemodel.VehicleMoving
 		b.state.NextStop = (b.state.NextStop + 1) % max(1, len(r.Stops))
 	}
 
@@ -270,21 +254,21 @@ func (s *Simulator) advance(b *bus, dt float64, at time.Time) {
 	v = math.Max(v, math.Min(creep, toHalt/dt))
 
 	move := v * dt
-	b.state.Status = model.VehicleMoving
+	b.state.Status = vehiclemodel.VehicleMoving
 	switch {
 	case toSignal < toStop && move >= toSignal-stopApproachM:
-		b.state.Status = model.VehicleAtSignal
+		b.state.Status = vehiclemodel.VehicleAtSignal
 		v = 0
 	case move >= toStop-stopApproachM:
 		move = toStop
-		b.state.Status = model.VehicleAtStop
+		b.state.Status = vehiclemodel.VehicleAtStop
 		dwell := s.cfg.DwellMin + time.Duration(s.rnd.Int64N(int64(s.cfg.DwellMax-s.cfg.DwellMin)+1))
 		b.dwellUntil = at.Add(dwell)
 		v = 0
 	}
 
 	b.state.SpeedMS = v
-	if b.state.Status == model.VehicleAtSignal {
+	if b.state.Status == vehiclemodel.VehicleAtSignal {
 		if signalDistance < b.state.Distance {
 			b.state.Laps++
 		}
@@ -303,14 +287,14 @@ func (s *Simulator) advance(b *bus, dt float64, at time.Time) {
 func (s *Simulator) place(b *bus, at time.Time) {
 	pos, bearing := b.route.Line.At(b.state.Distance)
 	b.state.Position = pos
-	if b.state.Status == model.VehicleMoving || b.state.Bearing == 0 {
+	if b.state.Status == vehiclemodel.VehicleMoving || b.state.Bearing == 0 {
 		b.state.Bearing = bearing
 	}
 	b.state.UpdatedAt = at
 }
 
 // nextStopIndex — первая остановка не раньше пробега d.
-func nextStopIndex(r *model.Route, d float64) int {
+func nextStopIndex(r *routemodel.Route, d float64) int {
 	for i, st := range r.Stops {
 		if st.Distance >= d {
 			return i
@@ -325,7 +309,7 @@ func (s *Simulator) publish(at time.Time) {
 	if s.gps != nil {
 		s.gps.schedule(s.simNow, s.buses)
 	}
-	vehicles := make([]model.Vehicle, 0, len(s.buses))
+	vehicles := make([]vehiclemodel.Vehicle, 0, len(s.buses))
 	for _, b := range s.buses {
 		v := b.state
 		if s.gps != nil {
@@ -335,10 +319,8 @@ func (s *Simulator) publish(at time.Time) {
 		v.UpdatedAt = at
 		vehicles = append(vehicles, v)
 	}
-	snap := Snapshot{At: at, SimulationAt: s.simNow, Vehicles: vehicles}
+	snap := vehiclemodel.Snapshot{At: at, SimulationAt: s.simNow, Vehicles: vehicles}
 	s.mu.Unlock()
-
-	s.vehicles.SaveAll(vehicles)
 
 	s.subMu.Lock()
 	defer s.subMu.Unlock()
@@ -359,7 +341,7 @@ func (s *Simulator) publish(at time.Time) {
 }
 
 // CurrentSnapshot returns the last published positions and their simulation time.
-func (s *Simulator) CurrentSnapshot() Snapshot {
+func (s *Simulator) CurrentSnapshot() vehiclemodel.Snapshot {
 	s.subMu.Lock()
 	defer s.subMu.Unlock()
 
@@ -367,8 +349,8 @@ func (s *Simulator) CurrentSnapshot() Snapshot {
 }
 
 // Subscribe — канал снимков, начиная с текущего; cancel отписывает.
-func (s *Simulator) Subscribe() (<-chan Snapshot, func()) {
-	ch := make(chan Snapshot, 1)
+func (s *Simulator) Subscribe() (<-chan vehiclemodel.Snapshot, func()) {
+	ch := make(chan vehiclemodel.Snapshot, 1)
 
 	s.subMu.Lock()
 	s.subs[ch] = struct{}{}

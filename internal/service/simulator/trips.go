@@ -6,49 +6,31 @@ import (
 	"strings"
 	"time"
 
-	"surgut-transit/internal/model"
-	"surgut-transit/internal/service/assessment"
+	routemodel "surgut-transit/internal/model/route"
+	tripmodel "surgut-transit/internal/model/trip"
+	vehiclemodel "surgut-transit/internal/model/vehicle"
 )
 
 const completedTripsPerBus = 2
 
-type TripSummary struct {
-	ID          string     `json:"id"`
-	VehicleID   string     `json:"vehicleId"`
-	Plate       string     `json:"plate"`
-	RouteID     string     `json:"routeId"`
-	RouteNumber string     `json:"routeNumber"`
-	ObservedAt  time.Time  `json:"observedAt"`
-	StartedAt   time.Time  `json:"startedAt"`
-	FinishedAt  *time.Time `json:"finishedAt,omitempty"`
-	Partial     bool       `json:"partial"`
+// tripState — рейс и служебное состояние записи: круг, на котором он идёт,
+// и момент пропадания GPS.
+type tripState struct {
+	tripmodel.Trip
+	lap    int
+	lostAt time.Time
 }
 
-type GPSOutage struct {
-	Start time.Time `json:"start"`
-	End   time.Time `json:"end"`
-}
-
-type Trip struct {
-	TripSummary
-	Route       *model.Route
-	Checkpoints []assessment.Checkpoint
-	Samples     []assessment.Sample
-	Outages     []GPSOutage
-	lap         int
-	lostAt      time.Time
-}
-
-func (s *Simulator) Trips() []TripSummary {
+func (s *Simulator) Trips() []tripmodel.Summary {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	result := make([]TripSummary, 0, len(s.buses))
+	result := make([]tripmodel.Summary, 0, len(s.buses))
 	for _, bus := range s.buses {
 		for i := len(bus.trips) - 1; i >= 0; i-- {
-			result = append(result, bus.trips[i].TripSummary)
+			result = append(result, bus.trips[i].Summary)
 		}
 	}
-	slices.SortStableFunc(result, func(a, b TripSummary) int {
+	slices.SortStableFunc(result, func(a, b tripmodel.Summary) int {
 		if order := strings.Compare(a.RouteNumber, b.RouteNumber); order != 0 {
 			return order
 		}
@@ -57,7 +39,7 @@ func (s *Simulator) Trips() []TripSummary {
 	return result
 }
 
-func (s *Simulator) Trip(id string) (Trip, bool) {
+func (s *Simulator) Trip(id string) (tripmodel.Trip, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, bus := range s.buses {
@@ -66,16 +48,16 @@ func (s *Simulator) Trip(id string) (Trip, bool) {
 				trip.Samples = slices.Clone(trip.Samples)
 				trip.Outages = slices.Clone(trip.Outages)
 				if !trip.lostAt.IsZero() {
-					trip.Outages = append(trip.Outages, GPSOutage{trip.lostAt, trip.ObservedAt})
+					trip.Outages = append(trip.Outages, tripmodel.GPSOutage{Start: trip.lostAt, End: trip.ObservedAt})
 				}
-				return trip, true
+				return trip.Trip, true
 			}
 		}
 	}
-	return Trip{}, false
+	return tripmodel.Trip{}, false
 }
 
-func (s *Simulator) recordTrip(b *bus, observation model.Vehicle, at time.Time) {
+func (s *Simulator) recordTrip(b *bus, observation vehiclemodel.Vehicle, at time.Time) {
 	if b.route.Length() <= 0 {
 		return
 	}
@@ -95,7 +77,7 @@ func (s *Simulator) recordTrip(b *bus, observation model.Vehicle, at time.Time) 
 	current.record(observation, at, false)
 }
 
-func (trip *Trip) record(v model.Vehicle, at time.Time, force bool) {
+func (trip *tripState) record(v vehiclemodel.Vehicle, at time.Time, force bool) {
 	trip.ObservedAt = at
 	if v.GPSUnavailable {
 		if trip.lostAt.IsZero() {
@@ -104,35 +86,38 @@ func (trip *Trip) record(v model.Vehicle, at time.Time, force bool) {
 		return
 	}
 	if !trip.lostAt.IsZero() {
-		trip.Outages = append(trip.Outages, GPSOutage{trip.lostAt, at})
+		trip.Outages = append(trip.Outages, tripmodel.GPSOutage{Start: trip.lostAt, End: at})
 		trip.lostAt = time.Time{}
 		force = true
 	}
 	if n := len(trip.Samples); n > 0 {
 		last := trip.Samples[n-1].At
-		if !at.After(last) || (!force && at.Sub(last) < assessment.SampleInterval) {
+		if !at.After(last) || (!force && at.Sub(last) < tripmodel.SampleInterval) {
 			return
 		}
 	}
-	trip.Samples = append(trip.Samples, assessment.Sample{
+	trip.Samples = append(trip.Samples, tripmodel.Sample{
 		At: at, Position: v.Position, SpeedKMH: v.SpeedMS * 3.6, Bearing: v.Bearing,
 	})
 }
 
-func (s *Simulator) newTrip(b *bus, start time.Time, distance float64) Trip {
+func (s *Simulator) newTrip(b *bus, start time.Time, distance float64) tripState {
 	id := b.state.ID + "-" + strconv.FormatInt(start.UnixMilli(), 36) + "-" + strconv.Itoa(b.state.Laps+1)
-	return Trip{
-		TripSummary: TripSummary{
-			ID: id, VehicleID: b.state.ID, Plate: b.state.Plate, RouteID: b.route.ID, RouteNumber: b.route.Number,
-			StartedAt: start, Partial: distance > 0,
+	return tripState{
+		Trip: tripmodel.Trip{
+			Summary: tripmodel.Summary{
+				ID: id, VehicleID: b.state.ID, Plate: b.state.Plate, RouteID: b.route.ID, RouteNumber: b.route.Number,
+				StartedAt: start, Partial: distance > 0,
+			},
+			Route: b.route, Checkpoints: s.tripSchedule(b.route, start, distance),
 		},
-		Route: b.route, Checkpoints: s.tripSchedule(b.route, start, distance), lap: b.state.Laps,
+		lap: b.state.Laps,
 	}
 }
 
 // tripSchedule uses route speed limits and the configured mean dwell time.
-func (s *Simulator) tripSchedule(route *model.Route, start time.Time, distance float64) []assessment.Checkpoint {
-	checkpoints := make([]assessment.Checkpoint, 0, len(route.Stops))
+func (s *Simulator) tripSchedule(route *routemodel.Route, start time.Time, distance float64) []tripmodel.Checkpoint {
+	checkpoints := make([]tripmodel.Checkpoint, 0, len(route.Stops))
 	segment := route.Line.Segment(distance)
 	dwell := s.cfg.DwellMin + (s.cfg.DwellMax-s.cfg.DwellMin)/2
 	planned := start
@@ -150,7 +135,7 @@ func (s *Simulator) tripSchedule(route *model.Route, start time.Time, distance f
 			}
 		}
 		position, _ := route.Line.At(stop.Distance)
-		checkpoints = append(checkpoints, assessment.Checkpoint{Name: stop.Name, Position: position, Planned: planned})
+		checkpoints = append(checkpoints, tripmodel.Checkpoint{Name: stop.Name, Position: position, Planned: planned})
 		planned = planned.Add(dwell)
 	}
 	return checkpoints

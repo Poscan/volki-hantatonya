@@ -19,7 +19,7 @@ function axisRange(panel) {
 	return { lo, hi, step };
 }
 
-export const chartHeight = 180;
+const chartHeight = 180;
 export const chartLeft = 41;
 export const chartRight = 14;
 

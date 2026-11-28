@@ -7,15 +7,16 @@ import (
 	"strings"
 	"time"
 
-	"surgut-transit/internal/model"
-	"surgut-transit/internal/roadnet"
+	"surgut-transit/internal/algo/roadnet"
+	roadmodel "surgut-transit/internal/model/road"
+	routemodel "surgut-transit/internal/model/route"
 	"surgut-transit/pkg/geo"
 )
 
 type LayerEdge struct {
-	ID        model.EdgeID `json:"id"`
-	ProfileID string       `json:"profile_id"`
-	Points    [2]geo.Point `json:"points"`
+	ID        roadmodel.EdgeID `json:"id"`
+	ProfileID string           `json:"profile_id"`
+	Points    [2]geo.Point     `json:"points"`
 }
 
 type Layer struct {
@@ -34,7 +35,7 @@ type Network struct {
 	routes map[string][]*Profile
 }
 
-func LoadFiles(cfg Config, graph *roadnet.Graph) (*Catalog, map[model.EdgeID]*Profile, error) {
+func LoadFiles(cfg Config, graph *roadnet.Graph) (*Catalog, map[roadmodel.EdgeID]*Profile, error) {
 	source, err := os.Open(cfg.ProfilesPath)
 	if err != nil {
 		return nil, nil, err
@@ -63,11 +64,11 @@ func LoadFiles(cfg Config, graph *roadnet.Graph) (*Catalog, map[model.EdgeID]*Pr
 type RoadProfiles struct {
 	config    Config
 	catalog   *Catalog
-	approved  map[model.EdgeID]*Profile
+	approved  map[roadmodel.EdgeID]*Profile
 	estimates roadEstimates
 }
 
-func NewRoadProfiles(cfg Config, catalog *Catalog, approved map[model.EdgeID]*Profile) *RoadProfiles {
+func NewRoadProfiles(cfg Config, catalog *Catalog, approved map[roadmodel.EdgeID]*Profile) *RoadProfiles {
 	source := &RoadProfiles{config: cfg, catalog: catalog, approved: approved}
 	if cfg.SyntheticFallback {
 		source.estimates = estimateRoads(catalog)
@@ -75,11 +76,25 @@ func NewRoadProfiles(cfg Config, catalog *Catalog, approved map[model.EdgeID]*Pr
 	return source
 }
 
+// NewRoadProfilesFromConfig — профили загруженности из файлов конфига
+// (profiles_path, bindings_path); без profiles_path — без профилей.
+func NewRoadProfilesFromConfig(cfg Config, graph *roadnet.Graph) (*RoadProfiles, error) {
+	if cfg.ProfilesPath == "" {
+		return NewRoadProfiles(cfg, nil, nil), nil
+	}
+	catalog, approved, err := LoadFiles(cfg, graph)
+	if err != nil {
+		return nil, fmt.Errorf("load traffic profiles: %w", err)
+	}
+
+	return NewRoadProfiles(cfg, catalog, approved), nil
+}
+
 func (r *RoadProfiles) Active() bool {
 	return r != nil && r.catalog != nil && r.config.Enabled && r.config.Influence > 0
 }
 
-func (r *RoadProfiles) Profile(road model.RoadEdge) *Profile {
+func (r *RoadProfiles) Profile(road roadmodel.RoadEdge) *Profile {
 	if r == nil || r.catalog == nil || road.ID.Way == 0 {
 		return nil
 	}
@@ -163,14 +178,14 @@ func (r *RoadProfiles) TravelSeconds(profile *Profile, start time.Time, freeFlow
 	return elapsed
 }
 
-func NewNetwork(cfg Config, catalog *Catalog, approved map[model.EdgeID]*Profile, routes []*model.Route) *Network {
+func NewNetwork(cfg Config, catalog *Catalog, approved map[roadmodel.EdgeID]*Profile, routes []*routemodel.Route) *Network {
 	source := NewRoadProfiles(cfg, catalog, approved)
 	n := &Network{layer: source.newLayer(), routes: make(map[string][]*Profile)}
 	if catalog == nil {
 		return n
 	}
 	profiles := map[string]*Profile{}
-	seen := map[model.EdgeID]bool{}
+	seen := map[roadmodel.EdgeID]bool{}
 	for _, route := range routes {
 		var refs []*Profile
 		for i, road := range route.SegmentRoads {

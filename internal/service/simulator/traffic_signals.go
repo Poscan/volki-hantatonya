@@ -5,7 +5,7 @@ import (
 	"sort"
 	"time"
 
-	"surgut-transit/internal/trafficsignal"
+	"surgut-transit/internal/algo/trafficsignal"
 )
 
 func redSignalAhead(b *bus, horizon float64, at time.Time) (gap, distance float64) {

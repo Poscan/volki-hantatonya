@@ -47,7 +47,6 @@ func New(code Code, message string) *Error {
 
 func NotFound(message string) *Error           { return New(CodeNotFound, message) }
 func BadRequest(message string) *Error         { return New(CodeBadRequest, message) }
-func Conflict(message string) *Error           { return New(CodeConflict, message) }
 func FailedPrecondition(message string) *Error { return New(CodeFailedPrecondition, message) }
 func Internal(message string) *Error           { return New(CodeInternal, message) }
 

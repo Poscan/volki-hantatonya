@@ -8,16 +8,16 @@ import (
 	"strings"
 	"unicode"
 
-	"surgut-transit/internal/model"
-	"surgut-transit/internal/roadnet"
+	"surgut-transit/internal/algo/roadnet"
+	roadmodel "surgut-transit/internal/model/road"
 )
 
 type Binding struct {
-	ProfileID string       `json:"profile_id"`
-	Edge      model.EdgeID `json:"edge"`
+	ProfileID string           `json:"profile_id"`
+	Edge      roadmodel.EdgeID `json:"edge"`
 }
 
-func LoadBindings(reader io.Reader, catalog *Catalog, graph *roadnet.Graph) (map[model.EdgeID]*Profile, error) {
+func LoadBindings(reader io.Reader, catalog *Catalog, graph *roadnet.Graph) (map[roadmodel.EdgeID]*Profile, error) {
 	var file struct {
 		Bindings []Binding `json:"bindings"`
 	}
@@ -27,11 +27,11 @@ func LoadBindings(reader io.Reader, catalog *Catalog, graph *roadnet.Graph) (map
 	if file.Bindings == nil {
 		return nil, fmt.Errorf("traffic bindings file must contain a bindings array")
 	}
-	approved := make(map[model.EdgeID]*Profile, len(file.Bindings))
+	approved := make(map[roadmodel.EdgeID]*Profile, len(file.Bindings))
 	if len(file.Bindings) == 0 {
 		return approved, nil
 	}
-	edges := make(map[model.EdgeID]bool)
+	edges := make(map[roadmodel.EdgeID]bool)
 	for from, outgoing := range graph.Out {
 		for _, edge := range outgoing {
 			id := graph.RoadEdge(roadnet.Step{From: int32(from), Edge: edge}).ID
@@ -49,11 +49,11 @@ func LoadBindings(reader io.Reader, catalog *Catalog, graph *roadnet.Graph) (map
 }
 
 type Candidate struct {
-	ProfileID string         `json:"profile_id"`
-	Label     string         `json:"label"`
-	Reason    string         `json:"reason"`
-	Ways      []int64        `json:"candidate_way_ids,omitempty"`
-	Adjacent  []model.EdgeID `json:"junction_edge_candidates,omitempty"`
+	ProfileID string             `json:"profile_id"`
+	Label     string             `json:"label"`
+	Reason    string             `json:"reason"`
+	Ways      []int64            `json:"candidate_way_ids,omitempty"`
+	Adjacent  []roadmodel.EdgeID `json:"junction_edge_candidates,omitempty"`
 }
 
 func roadKey(value string) string {
@@ -80,7 +80,7 @@ func streetMatches(name, key string) bool {
 }
 
 // Candidates reports possible locations for manual review. It never creates bindings.
-func Candidates(catalog *Catalog, graph *roadnet.Graph, approved map[model.EdgeID]*Profile) []Candidate {
+func Candidates(catalog *Catalog, graph *roadnet.Graph, approved map[roadmodel.EdgeID]*Profile) []Candidate {
 	bound := map[string]bool{}
 	for _, profile := range approved {
 		bound[profile.ID] = true
@@ -148,7 +148,7 @@ func candidatesFor(p *Profile, graph *roadnet.Graph) Candidate {
 	return c
 }
 
-func compareEdge(a, b model.EdgeID) int {
+func compareEdge(a, b roadmodel.EdgeID) int {
 	if a.Way < b.Way {
 		return -1
 	}

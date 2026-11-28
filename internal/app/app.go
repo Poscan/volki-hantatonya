@@ -4,115 +4,72 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
-	"strings"
-	"time"
 
 	"buf.build/go/protovalidate"
 	pvinterceptor "github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/protovalidate"
-	"github.com/rs/zerolog"
 
 	asset "surgut-transit"
-	transitgrpc "surgut-transit/internal/handler/grpc"
-	transithttp "surgut-transit/internal/handler/http"
-	"surgut-transit/internal/model"
-	"surgut-transit/internal/repository/memory"
-	"surgut-transit/internal/repository/runhistory"
-	"surgut-transit/internal/roadnet"
-	"surgut-transit/internal/service/egts"
-	"surgut-transit/internal/service/routes"
+	"surgut-transit/internal/app/boot"
+	"surgut-transit/internal/client/egts"
+	tileclient "surgut-transit/internal/client/tile"
+	plannerhttp "surgut-transit/internal/handler/planner/http"
+	signalhttp "surgut-transit/internal/handler/signal/http"
+	tilehttp "surgut-transit/internal/handler/tile/http"
+	traffichttp "surgut-transit/internal/handler/traffic/http"
+	transitgrpc "surgut-transit/internal/handler/transit/grpc"
+	triphttp "surgut-transit/internal/handler/trip/http"
+	routerepo "surgut-transit/internal/repository/route"
+	tilerepo "surgut-transit/internal/repository/tile"
+	plannersvc "surgut-transit/internal/service/planner"
+	routesvc "surgut-transit/internal/service/route"
+	signalsvc "surgut-transit/internal/service/signal"
 	"surgut-transit/internal/service/simulator"
-	"surgut-transit/internal/service/trackmatch"
+	tilesvc "surgut-transit/internal/service/tile"
 	"surgut-transit/internal/service/traffic"
 	"surgut-transit/internal/service/transit"
-	"surgut-transit/pkg/geo"
+	tripsvc "surgut-transit/internal/service/trip"
 	"surgut-transit/pkg/grpc/gateway"
 	"surgut-transit/pkg/grpc/server"
-	"surgut-transit/pkg/logger"
-	"surgut-transit/pkg/osm"
 )
 
 const Name = "surgut-transit"
 
-// Run загружает дорожную сеть, строит маршруты, запускает эмуляцию и сервер
-// и работает до отмены ctx.
-func Run(ctx context.Context, cfg *Config) error {
-	if _, err := fs.Stat(asset.Web, asset.WebDir+"/index.html"); err != nil {
+// StartApplication собирает сервис: дорожная сеть OSM, маршруты, эмуляция
+// движения, API и фронт; работает до отмены ctx.
+func StartApplication(ctx context.Context, cfg *Config) error {
+	web, err := fs.Sub(asset.Web, asset.WebDir)
+	if err != nil {
+		return err
+	}
+	if _, err := fs.Stat(web, "index.html"); err != nil {
 		return fmt.Errorf("фронтенд не встроен: выполните make build или make run: %w", err)
 	}
-	log := logger.New(cfg.Logger, Name)
-	runs, err := runhistory.Open(cfg.RunHistoryDir)
-	if err != nil {
-		return fmt.Errorf("open run history: %w", err)
-	}
 
-	gpsMatcher, err := trackmatch.New(cfg.OSRM)
+	portalStops, err := routesvc.PortalStops(cfg.Routes.AdditionalGeoJSON)
+	if err != nil {
+		return fmt.Errorf("additional routes: %w", err)
+	}
+	components, err := boot.Configure(ctx, cfg.Logger, cfg.OSM, cfg.Routes.AllowedHighways, portalStops, Name)
 	if err != nil {
 		return err
 	}
+	logger := components.Logger
+	data := components.OSM
 
-	// Дорожная сеть OSM: из кэша или из Overpass
-	data, err := osm.Load(ctx, cfg.OSM, log)
+	// Маршруты: из OSM или сида, плюс GeoJSON; светофоры на пути
+	seed, err := routerepo.LoadSeed()
 	if err != nil {
 		return err
 	}
-	started := time.Now()
-	graph, err := roadnet.Build(data, cfg.OSM.BBox)
+	routes, err := routesvc.BuildCatalog(cfg.Routes, components.Graph, data, seed.Routes,
+		routesvc.NewSignalMatcher(components.Graph, components.Signals), logger)
 	if err != nil {
 		return err
 	}
-	log.Info().
-		Str("code", "roadnet_built").
-		Int("nodes", graph.Nodes()).
-		Int("edges", graph.Edges()).
-		Int("osm_stops", len(data.Stops)).
-		Dur("took", time.Since(started)).
-		Msg("Дорожный граф построен")
-
-	// In-memory хранилища; маршруты — реальные из OSM, сид — запасной вариант
-	seed, err := memory.LoadSeed()
-	if err != nil {
-		return err
-	}
-	routeRepo := memory.NewRouteRepository()
-	vehicleRepo := memory.NewVehicleRepository()
-	built, err := buildRoutes(cfg.Routes, graph, data, seed, log)
-	if err != nil {
-		return err
-	}
-
-	signals := make([]osm.Node, 0, len(data.TrafficSignals))
-	if data.TrafficSignalsLoaded {
-		for _, signal := range data.TrafficSignals {
-			if cfg.OSM.BBox.Contains(geo.Point{Lat: signal.Lat, Lon: signal.Lon}) {
-				signals = append(signals, signal)
-			}
-		}
-	}
-	matcher := routes.NewSignalMatcher(graph, signals)
-	for _, route := range built {
-		matcher.Match(route, false)
-	}
-	if cfg.Routes.AdditionalGeoJSON != "" {
-		additional, err := routes.LoadGeoJSON(cfg.Routes.AdditionalGeoJSON, cfg.Routes.Refs, cfg.Routes.VehiclesPerRoute)
-		if err != nil {
-			return fmt.Errorf("additional routes: %w", err)
-		}
-		known := make(map[string]bool, len(built))
-		for _, route := range built {
-			known[strings.ToUpper(route.Number)] = true
-		}
-		for _, route := range additional {
-			number := strings.ToUpper(route.Number)
-			if !known[number] {
-				matcher.Match(route, true)
-				built = append(built, route)
-				known[number] = true
-			}
-		}
-	}
-	for _, route := range built {
+	routeRepo := routerepo.NewMemoryRepository()
+	for _, route := range routes {
 		routeRepo.Save(route)
-		log.Info().
+		logger.Info().
 			Str("code", "route_built").
 			Str("route", route.Number).
 			Str("id", route.ID).
@@ -124,76 +81,84 @@ func Run(ctx context.Context, cfg *Config) error {
 			Msg("Маршрут построен по улицам")
 	}
 
-	// Custom trips use the road directions available to buses.
-	busGraph, err := roadnet.BuildBus(data, cfg.OSM.BBox)
-	if err != nil {
-		return fmt.Errorf("build public transport road graph: %w", err)
-	}
-	busSignals := routes.NewSignalMatcher(busGraph, signals)
-	log.Info().Int("nodes", busGraph.Nodes()).Int("edges", busGraph.Edges()).
-		Bool("turn_restrictions_loaded", data.TurnRestrictionsLoaded).
-		Int("bus_turn_restrictions", busGraph.TurnRestrictionCount()).Msg("Граф дорог для общественного транспорта")
-
-	// Эмуляция движения
-	simConfig := cfg.Simulation
-	var catalog *traffic.Catalog
-	var approved map[model.EdgeID]*traffic.Profile
-	if cfg.Traffic.ProfilesPath != "" {
-		catalog, approved, err = traffic.LoadFiles(cfg.Traffic, busGraph)
-		if err != nil {
-			return fmt.Errorf("load traffic profiles: %w", err)
-		}
-	}
-	roadProfiles := traffic.NewRoadProfiles(cfg.Traffic, catalog, approved)
-	layer := roadProfiles.GraphLayer(busGraph)
-	log.Info().Int("profiles", layer.ProfileCount).Int("bound_profiles", layer.BoundProfileCount).
-		Int("mapped_edges", len(layer.Edges)).Bool("enabled", layer.Enabled).Msg("Загруженность дорог")
-	sim := simulator.New(simConfig, routeRepo, vehicleRepo, seed.PlateRegion, log)
-
-	network := model.Network{
-		BBox:      cfg.OSM.BBox,
-		Nodes:     graph.Nodes(),
-		Edges:     graph.Edges(),
-		Source:    data.Source,
-		Timestamp: data.Timestamp,
-	}
-	transitSvc := transit.NewService(network, routeRepo, sim)
-
-	web, err := fs.Sub(asset.Web, asset.WebDir)
+	// Загруженность дорог
+	roadProfiles, err := traffic.NewRoadProfilesFromConfig(cfg.Traffic, components.BusGraph)
 	if err != nil {
 		return err
 	}
+	trafficLayer := roadProfiles.GraphLayer(components.BusGraph)
+	logger.Info().
+		Int("profiles", trafficLayer.ProfileCount).
+		Int("bound_profiles", trafficLayer.BoundProfileCount).
+		Int("mapped_edges", len(trafficLayer.Edges)).
+		Bool("enabled", trafficLayer.Enabled).
+		Msg("Загруженность дорог")
 
+	// Эмуляция движения и чтение положений
+	sim := simulator.New(cfg.Simulation, routeRepo, seed.PlateRegion, logger)
+	transitSvc := transit.NewService(components.Network, routeRepo, sim)
+	tripSvc := tripsvc.NewService(sim)
+
+	// Планирование рейса по выбранным остановкам
+	plannerSvc := plannersvc.NewService(
+		components.BusGraph,
+		data.Stops,
+		cfg.Simulation.MaxSpeedKMH,
+		routesvc.NewSignalMatcher(components.BusGraph, components.Signals),
+		roadProfiles,
+		data.TurnRestrictionsLoaded,
+	)
+
+	// Светофоры для карт
+	signalSvc := signalsvc.NewService(data.TrafficSignalsLoaded, components.Signals)
+
+	// Тайлы карты: кэш на диске с подкачкой из OpenStreetMap
+	tileConfig, clamped := cfg.Tiles.Effective()
+	if len(clamped) > 0 {
+		logger.Warn().Str("code", "tiles_osmf_limits").Strs("clamped", clamped).
+			Msg("Тайлы: для tile.openstreetmap.org действуют ограничения OSMF, настройки урезаны")
+	}
+	tileRepo, err := tilerepo.NewDiskRepository(tileConfig.CacheDir)
+	if err != nil {
+		return err
+	}
+	tileSvc := tilesvc.NewService(
+		tileConfig,
+		tileclient.NewClient(tileConfig.Upstream, tileConfig.UserAgent, tileConfig.Timeout),
+		tileRepo,
+		logger,
+	)
+
+	// gRPC и REST
 	validator, err := protovalidate.New()
 	if err != nil {
 		return fmt.Errorf("failed to create protovalidate validator: %w", err)
 	}
-
-	srv := server.New(cfg.Server, log).
+	srv := server.New(cfg.Server, logger).
 		AddUnaryInterceptors(
-			server.RecoveryInterceptor(log),
-			server.ErrorInterceptor(log),
+			server.RecoveryInterceptor(logger),
+			server.ErrorInterceptor(logger),
 			pvinterceptor.UnaryServerInterceptor(validator),
 		).
 		AddStreamInterceptors(pvinterceptor.StreamServerInterceptor(validator)).
 		AddServices(
-			gateway.NewPrefixGateway("/api",
-				transitgrpc.NewTransitHandler(transitSvc),
-				transithttp.NewDemo(routeRepo, runs, log, graph).WithSignalMatcher(matcher),
-				transithttp.NewTrackMatching(gpsMatcher, runs, log),
-				transithttp.NewScenarioDemo(routeRepo, graph),
-				transithttp.NewSimulationAnalytics(sim),
-				transithttp.NewRoutePlanner(routes.NewPlanner(busGraph, data.Stops, simConfig.MaxSpeedKMH, busSignals, roadProfiles), data.TurnRestrictionsLoaded),
-				transithttp.NewRoadTraffic(layer),
-				transithttp.NewTrafficSignals(data.TrafficSignalsLoaded, signals),
-			).
+			gateway.
+				NewPrefixGateway("/api",
+					transitgrpc.NewTransitAPIHandler(logger, transitSvc),
+					plannerhttp.NewPlannerAPIHandler(logger, plannerSvc),
+					traffichttp.NewTrafficAPIHandler(trafficLayer),
+					triphttp.NewTripsAPIHandler(tripSvc),
+					signalhttp.NewSignalsAPIHandler(signalSvc),
+				).
 				WithMiddlewares(gateway.DisableCORSMiddleware()),
 			gateway.NewSwaggerService(cfg.Env != "prod", asset.OpenAPISpec, asset.OpenAPISpecName),
 			gateway.NewStaticService("/app", web),
+			tilehttp.NewTileAPIHandler(logger, tileSvc),
 		)
 
+	// Телеметрия во внешнюю систему по ЕГТС
 	if cfg.EGTS.Enabled {
-		sender, err := egts.NewSender(cfg.EGTS, sim.CurrentSnapshot().Vehicles, log)
+		sender, err := egts.NewSender(cfg.EGTS, sim.CurrentSnapshot().Vehicles, logger)
 		if err != nil {
 			return err
 		}
@@ -210,35 +175,10 @@ func Run(ctx context.Context, cfg *Config) error {
 			<-done
 		}()
 	}
+
 	go sim.Run(ctx)
+	// прогрев обзорных масштабов тайлов в фоне: сервер стартует сразу
+	go tileSvc.Prefetch(ctx)
+
 	return srv.Run(ctx)
-}
-
-// buildRoutes — маршруты по источнику из конфига: реальные из OSM или
-// синтетические из сида. Если в OSM для bbox маршрутов нет, берётся сид.
-func buildRoutes(cfg RoutesConfig, graph *roadnet.Graph, data *osm.Data, seed *memory.Seed, log *zerolog.Logger) ([]*model.Route, error) {
-	opts := routes.DefaultOptions()
-	if cfg.Source != RoutesSeed {
-		built := routes.BuildFromOSM(graph, data.Routes, data.Stops,
-			routes.OSMOptions{Refs: cfg.Refs, VehiclesPerRoute: cfg.VehiclesPerRoute}, opts, log)
-		if len(built) > 0 {
-			log.Info().Str("code", "routes_from_osm").Int("osm_relations", len(data.Routes)).Int("routes", len(built)).
-				Msg("Маршруты взяты из OSM")
-
-			return built, nil
-		}
-		log.Warn().Str("code", "routes_osm_empty").Int("osm_relations", len(data.Routes)).
-			Msg("В OSM нет автобусных маршрутов для этой области, беру маршруты из сида")
-	}
-
-	built := make([]*model.Route, 0, len(seed.Routes))
-	for _, rs := range seed.Routes {
-		route, err := routes.Build(graph, rs, data.Stops, opts, log)
-		if err != nil {
-			return nil, err
-		}
-		built = append(built, route)
-	}
-
-	return built, nil
 }

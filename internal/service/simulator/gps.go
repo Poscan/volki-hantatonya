@@ -4,7 +4,7 @@ import (
 	"math/rand/v2"
 	"time"
 
-	"surgut-transit/internal/model"
+	vehiclemodel "surgut-transit/internal/model/vehicle"
 )
 
 const gpsRound = 2 * time.Minute
@@ -45,7 +45,7 @@ func (g *gpsOutages) schedule(now time.Time, buses []*bus) {
 	}
 }
 
-func (b *bus) gpsObservation(now time.Time) model.Vehicle {
+func (b *bus) gpsObservation(now time.Time) vehiclemodel.Vehicle {
 	if !now.Before(b.gpsLoss.start) && now.Before(b.gpsLoss.end) {
 		last := b.lastGPS
 		last.GPSUnavailable = true
