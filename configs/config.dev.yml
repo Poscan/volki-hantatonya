@@ -1,0 +1,47 @@
+env: dev
+
+server:
+  host: ${SERVER_HOST:-0.0.0.0}
+  # gRPC и REST (gRPC-Gateway) на одном порту
+  port: ${SERVER_PORT:-8080}
+
+osm:
+  # дороги выгружаются из Overpass один раз (1–3 минуты) и сохраняются в бинарный cache_path;
+  # дальше читаются только из файла. Перевыгрузить: make osm-refresh
+  overpass_urls:
+    # зеркала пробуются по очереди; российское зеркало VK первым — до Hetzner (overpass-api.de) соединение часто рвётся по таймауту
+    - https://maps.mail.ru/osm/tools/overpass/api/interpreter
+    - https://overpass-api.de/api/interpreter
+    - https://overpass.private.coffee/api/interpreter
+    - https://overpass.kumi.systems/api/interpreter
+  # Сургут
+  bbox:
+    south: 61.225
+    west: 73.28
+    north: 61.305
+    east: 73.56
+  cache_path: ${OSM_CACHE_PATH:-data/surgut-roads.osm.bin}
+  timeout: 180s
+  # сколько раз обойти список зеркал
+  attempts: 3
+
+routes:
+  # osm — реальные автобусные маршруты OpenStreetMap; seed — синтетические кольца
+  # (если в OSM маршрутов для bbox нет, берётся seed)
+  source: ${ROUTES_SOURCE:-osm}
+  # номера маршрутов; пусто — все найденные в OSM
+  refs: []
+  vehicles_per_route: 3
+
+simulation:
+  tick: 1s
+  # 1 — реальное время; 5 — в пять раз быстрее
+  speed_factor: ${SIM_SPEED_FACTOR:-1}
+  dwell_min: 10s
+  dwell_max: 25s
+  max_speed_kmh: 60
+  seed: 42
+
+logger:
+  level: ${LOG_LEVEL:-debug}
+  format: console

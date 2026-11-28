@@ -1,0 +1,76 @@
+// Package model — маршруты, остановки и автобусы.
+package model
+
+import (
+	"time"
+
+	"surgut-transit/pkg/geo"
+)
+
+// Route — кольцевой автобусный маршрут по реальным улицам.
+type Route struct {
+	ID     string
+	Number string
+	Name   string
+	// Color — цвет линии на карте, #rrggbb
+	Color string
+	// Line — путь по улицам; последняя точка совпадает с первой (кольцо)
+	Line geo.Polyline
+	// SegmentSpeedMS[i] — допустимая скорость на отрезке Line.Points[i..i+1], м/с
+	SegmentSpeedMS []float64
+	// SegmentStreet[i] — название улицы отрезка i (может быть пустым)
+	SegmentStreet []string
+	// Stops — остановки по пробегу от начала кольца, по возрастанию Distance
+	Stops []Stop
+	// Vehicles — сколько автобусов выпускать на маршрут
+	Vehicles int
+}
+
+// Length — длина кольца, м.
+func (r *Route) Length() float64 { return r.Line.Length() }
+
+// Stop — остановка на маршруте.
+type Stop struct {
+	ID       string
+	Name     string
+	Position geo.Point
+	// Distance — пробег от начала кольца до остановки, м
+	Distance float64
+}
+
+// VehicleStatus — что делает автобус.
+type VehicleStatus string
+
+const (
+	VehicleMoving VehicleStatus = "moving"
+	VehicleAtStop VehicleStatus = "at_stop"
+)
+
+// Vehicle — автобус на линии: состояние на момент UpdatedAt.
+type Vehicle struct {
+	ID      string
+	RouteID string
+	Plate   string
+
+	Position geo.Point
+	// Bearing — азимут движения, градусы от севера
+	Bearing float64
+	SpeedMS float64
+	// Distance — пробег от начала кольца, м
+	Distance float64
+	Status   VehicleStatus
+	// NextStop — индекс следующей (или текущей, если стоит) остановки в Route.Stops
+	NextStop int
+	// Laps — сколько кругов пройдено
+	Laps      int
+	UpdatedAt time.Time
+}
+
+// Network — сведения о загруженной дорожной сети.
+type Network struct {
+	BBox      geo.BBox
+	Nodes     int
+	Edges     int
+	Source    string
+	Timestamp string
+}

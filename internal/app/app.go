@@ -1,0 +1,143 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"io/fs"
+	"time"
+
+	"buf.build/go/protovalidate"
+	pvinterceptor "github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/protovalidate"
+	"github.com/rs/zerolog"
+
+	asset "surgut-transit"
+	transitgrpc "surgut-transit/internal/handler/grpc"
+	"surgut-transit/internal/model"
+	"surgut-transit/internal/repository/memory"
+	"surgut-transit/internal/roadnet"
+	"surgut-transit/internal/service/routes"
+	"surgut-transit/internal/service/simulator"
+	"surgut-transit/internal/service/transit"
+	"surgut-transit/pkg/grpc/gateway"
+	"surgut-transit/pkg/grpc/server"
+	"surgut-transit/pkg/logger"
+	"surgut-transit/pkg/osm"
+)
+
+const Name = "surgut-transit"
+
+// Run загружает дорожную сеть, строит маршруты, запускает эмуляцию и сервер
+// и работает до отмены ctx.
+func Run(ctx context.Context, cfg *Config) error {
+	log := logger.New(cfg.Logger, Name)
+
+	// Дорожная сеть OSM: из кэша или из Overpass
+	data, err := osm.Load(ctx, cfg.OSM, log)
+	if err != nil {
+		return err
+	}
+	started := time.Now()
+	graph, err := roadnet.Build(data, cfg.OSM.BBox)
+	if err != nil {
+		return err
+	}
+	log.Info().
+		Str("code", "roadnet_built").
+		Int("nodes", graph.Nodes()).
+		Int("edges", graph.Edges()).
+		Int("osm_stops", len(data.Stops)).
+		Dur("took", time.Since(started)).
+		Msg("Дорожный граф построен")
+
+	// In-memory хранилища; маршруты — реальные из OSM, сид — запасной вариант
+	seed, err := memory.LoadSeed()
+	if err != nil {
+		return err
+	}
+	routeRepo := memory.NewRouteRepository()
+	vehicleRepo := memory.NewVehicleRepository()
+	built, err := buildRoutes(cfg.Routes, graph, data, seed, log)
+	if err != nil {
+		return err
+	}
+	for _, route := range built {
+		routeRepo.Save(route)
+		log.Info().
+			Str("code", "route_built").
+			Str("route", route.Number).
+			Str("id", route.ID).
+			Str("name", route.Name).
+			Float64("length_km", route.Length()/1000).
+			Int("stops", len(route.Stops)).
+			Int("vehicles", route.Vehicles).
+			Msg("Маршрут построен по улицам")
+	}
+
+	// Эмуляция движения
+	sim := simulator.New(cfg.Simulation, routeRepo, vehicleRepo, seed.PlateRegion, log)
+	go sim.Run(ctx)
+
+	network := model.Network{
+		BBox:      cfg.OSM.BBox,
+		Nodes:     graph.Nodes(),
+		Edges:     graph.Edges(),
+		Source:    data.Source,
+		Timestamp: data.Timestamp,
+	}
+	transitSvc := transit.NewService(network, routeRepo, vehicleRepo, sim)
+
+	web, err := fs.Sub(asset.Web, asset.WebDir)
+	if err != nil {
+		return err
+	}
+
+	validator, err := protovalidate.New()
+	if err != nil {
+		return fmt.Errorf("failed to create protovalidate validator: %w", err)
+	}
+
+	srv := server.New(cfg.Server, log).
+		AddUnaryInterceptors(
+			server.RecoveryInterceptor(log),
+			server.ErrorInterceptor(log),
+			pvinterceptor.UnaryServerInterceptor(validator),
+		).
+		AddStreamInterceptors(pvinterceptor.StreamServerInterceptor(validator)).
+		AddServices(
+			gateway.NewPrefixGateway("/api", transitgrpc.NewTransitHandler(transitSvc)).
+				WithMiddlewares(gateway.DisableCORSMiddleware()),
+			gateway.NewSwaggerService(cfg.Env != "prod", asset.OpenAPISpec, asset.OpenAPISpecName),
+			gateway.NewStaticService("/app", web),
+		)
+
+	return srv.Run(ctx)
+}
+
+// buildRoutes — маршруты по источнику из конфига: реальные из OSM или
+// синтетические из сида. Если в OSM для bbox маршрутов нет, берётся сид.
+func buildRoutes(cfg RoutesConfig, graph *roadnet.Graph, data *osm.Data, seed *memory.Seed, log *zerolog.Logger) ([]*model.Route, error) {
+	opts := routes.DefaultOptions()
+	if cfg.Source != RoutesSeed {
+		built := routes.BuildFromOSM(graph, data.Routes, data.Stops,
+			routes.OSMOptions{Refs: cfg.Refs, VehiclesPerRoute: cfg.VehiclesPerRoute}, opts, log)
+		if len(built) > 0 {
+			log.Info().Str("code", "routes_from_osm").Int("osm_relations", len(data.Routes)).Int("routes", len(built)).
+				Msg("Маршруты взяты из OSM")
+
+			return built, nil
+		}
+		log.Warn().Str("code", "routes_osm_empty").Int("osm_relations", len(data.Routes)).
+			Msg("В OSM нет автобусных маршрутов для этой области, беру маршруты из сида")
+	}
+
+	built := make([]*model.Route, 0, len(seed.Routes))
+	for _, rs := range seed.Routes {
+		route, err := routes.Build(graph, rs, data.Stops, opts, log)
+		if err != nil {
+			return nil, err
+		}
+		built = append(built, route)
+	}
+
+	return built, nil
+}

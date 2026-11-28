@@ -1,0 +1,352 @@
+// Package simulator двигает автобусы по маршрутам в реальном времени:
+// разгон и торможение, скорость по классу улицы, стоянка на остановках.
+package simulator
+
+import (
+	"context"
+	"math"
+	"math/rand/v2"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/rs/zerolog"
+
+	"surgut-transit/internal/model"
+)
+
+// Config — параметры эмуляции.
+type Config struct {
+	// Tick — шаг эмуляции и частота рассылки положений
+	Tick time.Duration `yaml:"tick"`
+	// SpeedFactor — ускорение времени: 1 — реальное время
+	SpeedFactor float64 `yaml:"speed_factor"`
+	// DwellMin, DwellMax — время стоянки на остановке
+	DwellMin time.Duration `yaml:"dwell_min"`
+	DwellMax time.Duration `yaml:"dwell_max"`
+	// MaxSpeedKMH — потолок скорости автобуса
+	MaxSpeedKMH float64 `yaml:"max_speed_kmh"`
+	// Seed — зерно генератора: одинаковое зерно даёт одинаковые номера и движение
+	Seed uint64 `yaml:"seed"`
+}
+
+func (c Config) withDefaults() Config {
+	if c.Tick <= 0 {
+		c.Tick = time.Second
+	}
+	if c.SpeedFactor <= 0 {
+		c.SpeedFactor = 1
+	}
+	if c.DwellMin <= 0 {
+		c.DwellMin = 10 * time.Second
+	}
+	if c.DwellMax < c.DwellMin {
+		c.DwellMax = c.DwellMin + 15*time.Second
+	}
+	if c.MaxSpeedKMH <= 0 {
+		c.MaxSpeedKMH = 60
+	}
+
+	return c
+}
+
+const (
+	accelMS2 = 1.0 // разгон, м/с²
+	brakeMS2 = 1.3 // служебное торможение, м/с²
+	// stopApproachM — в пределах этого пробега до остановки считаем, что приехали
+	stopApproachM = 0.5
+)
+
+// Routes — откуда брать маршруты.
+type Routes interface {
+	FindAll() []*model.Route
+}
+
+// Vehicles — куда сохранять положения.
+type Vehicles interface {
+	SaveAll(vehicles []model.Vehicle)
+}
+
+// Snapshot — положения всех автобусов на момент At.
+type Snapshot struct {
+	At       time.Time
+	Vehicles []model.Vehicle
+}
+
+type bus struct {
+	state model.Vehicle
+	route *model.Route
+	// temper — множитель скорости водителя, 0.85..1.1
+	temper     float64
+	dwellUntil time.Time
+}
+
+// Simulator — эмуляция движения всех автобусов.
+type Simulator struct {
+	cfg      Config
+	vehicles Vehicles
+	logger   *zerolog.Logger
+	rnd      *rand.Rand
+
+	mu    sync.Mutex
+	buses []*bus
+	// simNow — время эмуляции: идёт быстрее реального при SpeedFactor > 1
+	simNow time.Time
+
+	subMu sync.Mutex
+	subs  map[chan Snapshot]struct{}
+	last  Snapshot
+}
+
+// New выпускает автобусы на линии: на каждом маршруте — равномерно по кольцу.
+func New(cfg Config, routes Routes, vehicles Vehicles, plateRegion string, logger *zerolog.Logger) *Simulator {
+	cfg = cfg.withDefaults()
+	seed := cfg.Seed
+	if seed == 0 {
+		seed = 42
+	}
+	s := &Simulator{
+		cfg:      cfg,
+		vehicles: vehicles,
+		logger:   logger,
+		rnd:      rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15)),
+		subs:     map[chan Snapshot]struct{}{},
+		simNow:   time.Now(),
+	}
+
+	plates := newPlateGenerator(s.rnd, plateRegion)
+	for _, r := range routes.FindAll() {
+		for i := range r.Vehicles {
+			start := r.Length() * float64(i) / float64(max(1, r.Vehicles))
+			b := &bus{
+				route:  r,
+				temper: 0.85 + s.rnd.Float64()*0.25,
+				state: model.Vehicle{
+					ID:       r.ID + "-b" + strconv.Itoa(i+1),
+					RouteID:  r.ID,
+					Plate:    plates.next(),
+					Distance: start,
+					Status:   model.VehicleMoving,
+					NextStop: nextStopIndex(r, start),
+				},
+			}
+			s.place(b, s.simNow)
+			s.buses = append(s.buses, b)
+		}
+	}
+	s.publish(time.Now())
+
+	return s
+}
+
+// Run двигает автобусы до отмены ctx.
+func (s *Simulator) Run(ctx context.Context) {
+	ticker := time.NewTicker(s.cfg.Tick)
+	defer ticker.Stop()
+
+	s.logger.Info().
+		Str("code", "simulator_start").
+		Int("vehicles", len(s.buses)).
+		Dur("tick", s.cfg.Tick).
+		Float64("speed_factor", s.cfg.SpeedFactor).
+		Msg("Эмуляция движения автобусов запущена")
+
+	for {
+		select {
+		case <-ctx.Done():
+			s.closeSubscribers()
+
+			return
+		case now := <-ticker.C:
+			s.Step(s.cfg.Tick.Seconds() * s.cfg.SpeedFactor)
+			s.publish(now)
+		}
+	}
+}
+
+// Step продвигает эмуляцию на dt секунд времени эмуляции.
+func (s *Simulator) Step(dt float64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.simNow = s.simNow.Add(time.Duration(dt * float64(time.Second)))
+	for _, b := range s.buses {
+		s.advance(b, dt)
+	}
+}
+
+func (s *Simulator) advance(b *bus, dt float64) {
+	r := b.route
+	length := r.Length()
+	if length <= 0 {
+		return
+	}
+
+	if b.state.Status == model.VehicleAtStop {
+		if s.simNow.Before(b.dwellUntil) {
+			b.state.SpeedMS = 0
+			s.place(b, s.simNow)
+
+			return
+		}
+		b.state.Status = model.VehicleMoving
+		b.state.NextStop = (b.state.NextStop + 1) % max(1, len(r.Stops))
+	}
+
+	// пробег до следующей остановки по кольцу
+	toStop := math.Inf(1)
+	if len(r.Stops) > 0 {
+		toStop = r.Stops[b.state.NextStop].Distance - b.state.Distance
+		if toStop < 0 {
+			toStop += length
+		}
+	}
+
+	limit := math.Min(r.SegmentSpeedMS[r.Line.Segment(b.state.Distance)]*b.temper, s.cfg.MaxSpeedKMH/3.6)
+	// тормозим заранее, чтобы встать у остановки: v² = 2·a·s
+	limit = math.Min(limit, math.Sqrt(2*brakeMS2*math.Max(0, toStop)))
+
+	v := b.state.SpeedMS
+	switch {
+	case v < limit:
+		v = math.Min(limit, v+accelMS2*dt)
+	case v > limit:
+		v = math.Max(limit, v-brakeMS2*2*dt)
+	}
+	// у самой остановки скорость по формуле стремится к нулю — даём доползти
+	v = math.Max(v, math.Min(1.5, toStop/dt))
+
+	move := v * dt
+	if move >= toStop-stopApproachM {
+		move = toStop
+		b.state.Status = model.VehicleAtStop
+		dwell := s.cfg.DwellMin + time.Duration(s.rnd.Int64N(int64(s.cfg.DwellMax-s.cfg.DwellMin)+1))
+		b.dwellUntil = s.simNow.Add(dwell)
+		v = 0
+	}
+
+	b.state.SpeedMS = v
+	b.state.Distance += move
+	if b.state.Distance >= length {
+		b.state.Distance -= length
+		b.state.Laps++
+	}
+	s.place(b, s.simNow)
+}
+
+func (s *Simulator) place(b *bus, at time.Time) {
+	pos, bearing := b.route.Line.At(b.state.Distance)
+	b.state.Position = pos
+	if b.state.Status == model.VehicleMoving || b.state.Bearing == 0 {
+		b.state.Bearing = bearing
+	}
+	b.state.UpdatedAt = at
+}
+
+// nextStopIndex — первая остановка не раньше пробега d.
+func nextStopIndex(r *model.Route, d float64) int {
+	for i, st := range r.Stops {
+		if st.Distance >= d {
+			return i
+		}
+	}
+
+	return 0
+}
+
+func (s *Simulator) publish(at time.Time) {
+	s.mu.Lock()
+	vehicles := make([]model.Vehicle, 0, len(s.buses))
+	for _, b := range s.buses {
+		v := b.state
+		v.UpdatedAt = at
+		vehicles = append(vehicles, v)
+	}
+	s.mu.Unlock()
+
+	s.vehicles.SaveAll(vehicles)
+	snap := Snapshot{At: at, Vehicles: vehicles}
+
+	s.subMu.Lock()
+	defer s.subMu.Unlock()
+
+	s.last = snap
+	for ch := range s.subs {
+		// медленный подписчик получает самый свежий снимок, старый выбрасываем
+		select {
+		case ch <- snap:
+		default:
+			select {
+			case <-ch:
+			default:
+			}
+			ch <- snap
+		}
+	}
+}
+
+// Subscribe — канал снимков, начиная с текущего; cancel отписывает.
+func (s *Simulator) Subscribe() (<-chan Snapshot, func()) {
+	ch := make(chan Snapshot, 1)
+
+	s.subMu.Lock()
+	s.subs[ch] = struct{}{}
+	ch <- s.last
+	s.subMu.Unlock()
+
+	var once sync.Once
+	cancel := func() {
+		once.Do(func() {
+			s.subMu.Lock()
+			defer s.subMu.Unlock()
+			if _, ok := s.subs[ch]; ok {
+				delete(s.subs, ch)
+				close(ch)
+			}
+		})
+	}
+
+	return ch, cancel
+}
+
+func (s *Simulator) closeSubscribers() {
+	s.subMu.Lock()
+	defer s.subMu.Unlock()
+
+	for ch := range s.subs {
+		delete(s.subs, ch)
+		close(ch)
+	}
+}
+
+// Tick — шаг рассылки положений.
+func (s *Simulator) Tick() time.Duration { return s.cfg.Tick }
+
+// plateGenerator — госномера вида А123ВС 86 без повторов.
+type plateGenerator struct {
+	rnd    *rand.Rand
+	region string
+	used   map[string]bool
+}
+
+var plateLetters = []rune("АВЕКМНОРСТУХ")
+
+func newPlateGenerator(rnd *rand.Rand, region string) *plateGenerator {
+	if region == "" {
+		region = "86"
+	}
+
+	return &plateGenerator{rnd: rnd, region: region, used: map[string]bool{}}
+}
+
+func (g *plateGenerator) next() string {
+	for {
+		l := func() string { return string(plateLetters[g.rnd.IntN(len(plateLetters))]) }
+		plate := l() + strconv.Itoa(100+g.rnd.IntN(900)) + l() + l() + " " + g.region
+		if !g.used[plate] {
+			g.used[plate] = true
+
+			return plate
+		}
+	}
+}

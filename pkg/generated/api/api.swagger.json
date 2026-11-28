@@ -1,0 +1,351 @@
+{
+  "swagger": "2.0",
+  "info": {
+    "title": "Surgut Transit Simulator API",
+    "description": "Эмуляция автобусных маршрутов по реальной дорожной сети OpenStreetMap Сургута",
+    "version": "1.0.0"
+  },
+  "consumes": [
+    "application/json"
+  ],
+  "produces": [
+    "application/json"
+  ],
+  "paths": {
+    "/api/v1/network": {
+      "get": {
+        "summary": "Дорожная сеть",
+        "description": "Границы, размер графа и источник данных OSM",
+        "operationId": "TransitService_GetNetwork",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1Network"
+            }
+          }
+        },
+        "tags": [
+          "transit"
+        ]
+      }
+    },
+    "/api/v1/routes": {
+      "get": {
+        "summary": "Маршруты",
+        "description": "Маршруты с путём по улицам и остановками",
+        "operationId": "TransitService_ListRoutes",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1ListRoutesResponse"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "with_path",
+            "description": "false — без path, только описание и остановки",
+            "in": "query",
+            "required": false,
+            "type": "boolean"
+          }
+        ],
+        "tags": [
+          "transit"
+        ]
+      }
+    },
+    "/api/v1/routes/{id}": {
+      "get": {
+        "summary": "Маршрут",
+        "operationId": "TransitService_GetRoute",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1Route"
+            }
+          },
+          "404": {
+            "description": "Маршрут не найден",
+            "schema": {}
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "transit"
+        ]
+      }
+    },
+    "/api/v1/vehicles": {
+      "get": {
+        "summary": "Текущие положения автобусов",
+        "operationId": "TransitService_ListVehicles",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1VehiclesSnapshot"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "route_id",
+            "description": "Пусто — все маршруты",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "transit"
+        ]
+      }
+    },
+    "/api/v1/vehicles/stream": {
+      "get": {
+        "summary": "Поток положений автобусов",
+        "operationId": "TransitService_StreamVehicles",
+        "responses": {
+          "200": {
+            "description": "A successful response.(streaming responses)",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "result": {
+                  "$ref": "#/definitions/v1VehiclesSnapshot"
+                }
+              },
+              "title": "Stream result of v1VehiclesSnapshot"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "route_id",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "transit"
+        ]
+      }
+    }
+  },
+  "definitions": {
+    "v1BBox": {
+      "type": "object",
+      "properties": {
+        "south": {
+          "type": "number",
+          "format": "double"
+        },
+        "west": {
+          "type": "number",
+          "format": "double"
+        },
+        "north": {
+          "type": "number",
+          "format": "double"
+        },
+        "east": {
+          "type": "number",
+          "format": "double"
+        }
+      }
+    },
+    "v1LatLng": {
+      "type": "object",
+      "properties": {
+        "lat": {
+          "type": "number",
+          "format": "double"
+        },
+        "lng": {
+          "type": "number",
+          "format": "double"
+        }
+      }
+    },
+    "v1ListRoutesResponse": {
+      "type": "object",
+      "properties": {
+        "routes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1Route"
+          }
+        }
+      }
+    },
+    "v1Network": {
+      "type": "object",
+      "properties": {
+        "bbox": {
+          "$ref": "#/definitions/v1BBox"
+        },
+        "nodes": {
+          "type": "integer",
+          "format": "int32",
+          "title": "Узлы и направленные рёбра графа после отбора крупнейшей связной части"
+        },
+        "edges": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "source": {
+          "type": "string",
+          "title": "Откуда загружены данные: адрес Overpass или файл кэша"
+        },
+        "osm_timestamp": {
+          "type": "string",
+          "title": "Актуальность данных OSM"
+        },
+        "center": {
+          "$ref": "#/definitions/v1LatLng"
+        }
+      }
+    },
+    "v1Route": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "number": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "color": {
+          "type": "string"
+        },
+        "path": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1LatLng"
+          },
+          "title": "Путь по улицам; кольцо замкнуто"
+        },
+        "length_m": {
+          "type": "number",
+          "format": "double"
+        },
+        "stops": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1Stop"
+          }
+        },
+        "vehicles": {
+          "type": "integer",
+          "format": "int32"
+        }
+      }
+    },
+    "v1Stop": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "position": {
+          "$ref": "#/definitions/v1LatLng"
+        },
+        "distance_m": {
+          "type": "number",
+          "format": "double",
+          "title": "Пробег от начала кольца, м"
+        }
+      }
+    },
+    "v1Vehicle": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "route_id": {
+          "type": "string"
+        },
+        "route_number": {
+          "type": "string"
+        },
+        "plate": {
+          "type": "string"
+        },
+        "position": {
+          "$ref": "#/definitions/v1LatLng"
+        },
+        "bearing": {
+          "type": "number",
+          "format": "double",
+          "title": "Азимут движения, градусы от севера"
+        },
+        "speed_kmh": {
+          "type": "number",
+          "format": "double"
+        },
+        "status": {
+          "type": "string",
+          "title": "moving / at_stop"
+        },
+        "next_stop_id": {
+          "type": "string"
+        },
+        "next_stop_name": {
+          "type": "string"
+        },
+        "progress": {
+          "type": "number",
+          "format": "double",
+          "title": "Доля пройденного круга, 0..1"
+        },
+        "laps": {
+          "type": "integer",
+          "format": "int32"
+        }
+      }
+    },
+    "v1VehiclesSnapshot": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "vehicles": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1Vehicle"
+          }
+        },
+        "tick_ms": {
+          "type": "integer",
+          "format": "int32",
+          "title": "Шаг эмуляции: клиенту — за сколько анимировать переход к следующему снимку"
+        }
+      }
+    }
+  }
+}

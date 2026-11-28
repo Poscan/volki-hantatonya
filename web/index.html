@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ru">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Автобусы Сургута</title>
+	<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+	<link rel="stylesheet" href="style.css">
+</head>
+<body>
+	<div id="map" aria-label="Карта Сургута с автобусами"></div>
+
+	<aside id="panel" class="panel">
+		<header class="panel__header">
+			<div>
+				<h1>Автобусы Сургута</h1>
+				<p class="panel__sub">Фейковые маршруты по реальным улицам OSM</p>
+			</div>
+			<button id="panel-toggle" class="icon-btn" type="button" aria-label="Свернуть панель" aria-expanded="true">‹</button>
+		</header>
+
+		<div class="panel__body">
+			<div class="status" id="status">
+				<span class="status__dot"></span>
+				<span class="status__text">Подключение…</span>
+			</div>
+
+			<dl class="stats">
+				<div><dt>Автобусов</dt><dd id="stat-buses">—</dd></div>
+				<div><dt>В движении</dt><dd id="stat-moving">—</dd></div>
+				<div><dt>Ср. скорость</dt><dd id="stat-speed">—</dd></div>
+			</dl>
+
+			<div class="section-title">
+				<span>Маршруты</span>
+				<button id="fit-all" class="link-btn" type="button">Показать все</button>
+			</div>
+			<ul id="routes" class="routes"></ul>
+
+			<label class="toggle">
+				<input id="toggle-stops" type="checkbox" checked>
+				<span>Остановки (крупный масштаб)</span>
+			</label>
+
+			<footer class="panel__footer" id="network"></footer>
+		</div>
+	</aside>
+
+	<script src="vendor/leaflet/leaflet.js"></script>
+	<script src="app.js"></script>
+</body>
+</html>
