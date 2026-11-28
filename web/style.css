@@ -117,19 +117,58 @@ html, body {
 .toggle + .toggle { margin-top: 5px; }
 .toggle__status { color: var(--muted); }
 .traffic-signal-hint { margin: 3px 0 0 26px; color: var(--muted); font-size: 11px; }
-.traffic-signal-marker {
+.traffic-signal {
+	position: absolute;
+	top: 0;
+	left: 0;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 3px;
+	box-sizing: border-box;
+	width: 13px;
+	height: 33px;
+	padding: 2px;
+	border: 1px solid #fff;
+	border-radius: 4px;
+	background: #202927;
+	box-shadow: 0 1px 3px #0007;
+	transform-origin: 50% 41px;
+}
+.traffic-signal__lamp {
+	flex: none;
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: #4a5250;
+}
+.traffic-signal__pole {
+	position: absolute;
+	top: 33px;
+	left: 5.5px;
+	width: 2px;
+	height: 5px;
+	background: #202927;
+}
+.traffic-signal__anchor {
+	position: absolute;
+	top: 38px;
+	left: 3.5px;
+	box-sizing: border-box;
+	width: 6px;
+	height: 6px;
 	border: 1px solid #fff;
 	border-radius: 50%;
-	background: var(--signal-color, #8b9297);
-	box-shadow: 0 0 0 1px #202927, 0 1px 3px #0007;
+	background: #202927;
+	box-shadow: 0 0 0 1px #2029277a;
 }
-.traffic-signal-marker[data-phase="red"] { --signal-color: #f05148; }
-.traffic-signal-marker[data-phase="green"] { --signal-color: #2dc674; }
-.traffic-signal-marker[data-phase="yellow"] { --signal-color: #f5c248; }
+.traffic-signal-marker[data-phase="red"] .traffic-signal__lamp--red { background: #f05148; box-shadow: 0 0 4px #f05148; }
+.traffic-signal-marker[data-phase="yellow"] .traffic-signal__lamp--yellow { background: #f5c248; box-shadow: 0 0 4px #f5c248; }
+.traffic-signal-marker[data-phase="green"] .traffic-signal__lamp--green { background: #2dc674; box-shadow: 0 0 4px #2dc674; }
 .traffic-signal-timer {
 	position: absolute;
 	top: 50%;
-	left: 12px;
+	left: calc(100% + 4px);
 	transform: translateY(-50%);
 	padding: 1px 4px;
 	border: 1px solid #ffffff50;
@@ -141,6 +180,8 @@ html, body {
 	white-space: nowrap;
 	pointer-events: none;
 }
+.traffic-signals-compact .traffic-signal { transform: scale(.6); }
+.traffic-signals-compact .traffic-signal__pole,
 .traffic-signals-compact .traffic-signal-timer { display: none; }
 
 .panel__footer {
