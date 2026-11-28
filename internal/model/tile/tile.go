@@ -19,8 +19,6 @@ const (
 	FromUpstream Source = "miss"
 	// FromStale — устаревший тайл из кэша: перепроверяется в фоне или upstream недоступен
 	FromStale Source = "stale"
-	// FromBypass — максимальный масштаб: взят с сервера тайлов, на сервере не сохраняется
-	FromBypass Source = "bypass"
 )
 
 // Tile — тайл и до какого времени его можно кэшировать.

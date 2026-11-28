@@ -81,15 +81,14 @@ tiles:
     north: 61.37
     east: 73.66
   min_zoom: 12
-  max_zoom: 17
+  max_zoom: 16
   # OSMF просит представиться: приложение и контакт, например "surgut-transit/1.0 (ops@example.com)"
   user_agent: "${TILES_USER_AGENT:-surgut-transit-simulator/0.1}"
   max_concurrent: 2
   timeout: 20s
-  # Прогрев при старте: только обзорные масштабы, уже скачанное не трогается.
-  # Для tile.openstreetmap.org max_zoom не выше 15 и не больше 2 запросов в секунду —
-  # ограничение правил OSMF, в коде оно жёсткое. z16–17 кэшируются по мере просмотра.
+  # Прогрев при старте возможен с источником, разрешающим предзагрузку.
+  # Публичный tile.openstreetmap.org обслуживается по запросу.
   prefetch:
     enabled: ${TILES_PREFETCH:-true}
-    max_zoom: 15
+    max_zoom: 16
     rate_per_sec: 2

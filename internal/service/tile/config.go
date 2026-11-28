@@ -6,13 +6,8 @@
 // берётся из заголовков кэширования upstream; устаревший тайл отдаётся
 // сразу и перепроверяется в фоне условным запросом.
 //
-// Тайлы максимального масштаба (max_zoom) на сервере не кэшируются: каждый
-// запрос идёт на сервер тайлов.
-//
-// При старте кэш прогревается обзорными масштабами в границах карты фронта.
-// Для tile.openstreetmap.org прогрев ограничен масштабом 15 и 2 запросами
-// в секунду: правила OSMF запрещают массовую выгрузку крупных масштабов,
-// они попадают в кэш только по мере просмотра карты.
+// Для источников, разрешающих предзагрузку, кэш можно прогреть при старте.
+// Публичный tile.openstreetmap.org обслуживается по запросу.
 package tile
 
 import (
@@ -27,10 +22,8 @@ import (
 
 const (
 	// DefaultUpstream — стандартный слой OpenStreetMap
-	DefaultUpstream = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-	// osmMaxPrefetchZoom, osmMaxPrefetchRate — потолок прогрева для серверов OSMF
-	osmMaxPrefetchZoom = 15
-	osmMaxPrefetchRate = 2.0
+	DefaultUpstream     = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+	defaultPrefetchRate = 2.0
 	// osmMaxConcurrent — OSMF просит не больше двух соединений с одного клиента
 	osmMaxConcurrent = 2
 	// boundsMarginTiles — тайлов вокруг границ, которые ещё отдаются: Leaflet
@@ -68,18 +61,18 @@ type PrefetchConfig struct {
 	RatePerSec float64 `yaml:"rate_per_sec"`
 }
 
-// DefaultConfig — OSM, границы и масштабы карты фронта, прогрев z12–15.
+// DefaultConfig — OSM, границы и масштабы карты фронта.
 func DefaultConfig() Config {
 	return Config{
 		Upstream:      DefaultUpstream,
 		CacheDir:      "data/tiles",
 		Bounds:        geo.BBox{South: 61.17, West: 73.14, North: 61.37, East: 73.66},
 		MinZoom:       12,
-		MaxZoom:       17,
+		MaxZoom:       16,
 		UserAgent:     "surgut-transit-simulator/0.1",
 		MaxConcurrent: osmMaxConcurrent,
 		Timeout:       20 * time.Second,
-		Prefetch:      PrefetchConfig{Enabled: true, MaxZoom: osmMaxPrefetchZoom, RatePerSec: osmMaxPrefetchRate},
+		Prefetch:      PrefetchConfig{Enabled: true, MaxZoom: 16, RatePerSec: defaultPrefetchRate},
 	}
 }
 
@@ -129,24 +122,19 @@ func (c Config) Effective() (Config, []string) {
 		c.Timeout = 20 * time.Second
 	}
 	if c.Prefetch.RatePerSec <= 0 {
-		c.Prefetch.RatePerSec = osmMaxPrefetchRate
+		c.Prefetch.RatePerSec = defaultPrefetchRate
 	}
-	// максимальный масштаб не кэшируется, прогревать его незачем
-	if c.Prefetch.MaxZoom >= c.MaxZoom {
-		c.Prefetch.MaxZoom = c.MaxZoom - 1
+	if c.Prefetch.MaxZoom > c.MaxZoom {
+		c.Prefetch.MaxZoom = c.MaxZoom
 	}
 	if c.isOSMF() {
 		if c.MaxConcurrent > osmMaxConcurrent {
 			c.MaxConcurrent = osmMaxConcurrent
 			clamped = append(clamped, fmt.Sprintf("max_concurrent → %d", osmMaxConcurrent))
 		}
-		if c.Prefetch.MaxZoom > osmMaxPrefetchZoom {
-			c.Prefetch.MaxZoom = osmMaxPrefetchZoom
-			clamped = append(clamped, fmt.Sprintf("prefetch.max_zoom → %d", osmMaxPrefetchZoom))
-		}
-		if c.Prefetch.RatePerSec > osmMaxPrefetchRate {
-			c.Prefetch.RatePerSec = osmMaxPrefetchRate
-			clamped = append(clamped, fmt.Sprintf("prefetch.rate_per_sec → %.0f", osmMaxPrefetchRate))
+		if c.Prefetch.Enabled {
+			c.Prefetch.Enabled = false
+			clamped = append(clamped, "prefetch.enabled → false")
 		}
 	}
 
