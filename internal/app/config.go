@@ -28,17 +28,19 @@ const (
 	// RoutesOSM — реальные автобусные маршруты OSM (relation route=bus)
 	RoutesOSM = "osm"
 	// RoutesSeed — синтетические кольца из встроенного сида
-	RoutesSeed = "seed"
+	RoutesSeed         = "seed"
+	defaultGeoJSONPath = "data/surgut-additional-bus-routes.geojson"
 )
 
 // RoutesConfig — откуда брать маршруты.
 type RoutesConfig struct {
 	// Source — osm или seed; при osm и пустом OSM берётся seed
 	Source string `yaml:"source"`
-	// Refs — номера маршрутов OSM; пусто — все
+	// Refs — номера маршрутов; пусто — все
 	Refs []string `yaml:"refs"`
-	// VehiclesPerRoute — автобусов на маршрут OSM
-	VehiclesPerRoute int `yaml:"vehicles_per_route"`
+	// VehiclesPerRoute — автобусов на маршрут OSM или GeoJSON
+	VehiclesPerRoute  int    `yaml:"vehicles_per_route"`
+	AdditionalGeoJSON string `yaml:"additional_geojson"`
 }
 
 // LoadConfig читает конфиг из YAML-файла path.

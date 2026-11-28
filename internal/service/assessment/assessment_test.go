@@ -67,3 +67,21 @@ func TestLongGPSGapDoesNotJoinExcursions(t *testing.T) {
 		t.Fatalf("deviations: %+v", report.Deviations)
 	}
 }
+
+func TestNearbyStopsCanHaveSeparateDwells(t *testing.T) {
+	a := geo.Point{Lat: 61.25, Lon: 73.35}
+	b := geo.Point{Lat: 61.25015, Lon: 73.35}
+	start := time.Date(2026, 1, 1, 8, 0, 0, 0, time.UTC)
+	second := start.Add(2 * SampleInterval)
+	stops := []Checkpoint{{Name: "A", Position: a, Planned: start}, {Name: "B", Position: b, Planned: second}}
+	samples := []Sample{
+		{At: start, Position: a},
+		{At: start.Add(SampleInterval), Position: a},
+		{At: second, Position: b},
+		{At: second.Add(SampleInterval), Position: b},
+	}
+	report := Analyze(geo.NewPolyline([]geo.Point{a, b}), nil, stops, samples, 65)
+	if !report.Passed || report.Visited != 2 || !report.Stops[1].Actual.Equal(second) {
+		t.Fatalf("report: %+v", report)
+	}
+}

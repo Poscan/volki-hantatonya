@@ -111,7 +111,10 @@
 		el('network').innerHTML =
 			`Дорожная сеть OSM: ${n.nodes || 0} узлов, ${n.edges || 0} рёбер` +
 			(n.osm_timestamp ? `<br>Данные OSM на ${escapeHTML(n.osm_timestamp)}` : '') +
-			(n.source ? `<br>Источник: ${escapeHTML(n.source)}` : '');
+			(n.source ? `<br>Источник: ${escapeHTML(n.source)}` : '') +
+			([...state.routes.keys()].some((id) => id.startsWith('portal-'))
+				? '<br>Дополнительные маршруты: <a href="https://bus.admsurgut.ru/">Транспортный портал Сургута</a>'
+				: '');
 
 		setTripRoutes(routesResp.routes || []);
 		fitRoutes([...state.routes.values()]);

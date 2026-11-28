@@ -9,12 +9,13 @@ import (
 )
 
 const (
-	SampleInterval = 5 * time.Second
-	MaxSampleGap   = 3 * SampleInterval
-	minDeviation   = 2 * SampleInterval
-	stopRadiusM    = 45
-	earlySeconds   = 30
-	lateSeconds    = 60
+	SampleInterval    = 5 * time.Second
+	MaxSampleGap      = 3 * SampleInterval
+	minDeviation      = 2 * SampleInterval
+	stopRadiusM       = 45
+	stationaryRadiusM = 5
+	earlySeconds      = 30
+	lateSeconds       = 60
 )
 
 type Sample struct {
@@ -159,7 +160,8 @@ func firstArrival(samples []Sample, from int, stop geo.Point) (index, next int) 
 	best, bestDistance := -1, math.Inf(1)
 	for i := from; i < len(samples); i++ {
 		p := samples[i]
-		if best >= 0 && p.At.Sub(samples[i-1].At) > MaxSampleGap {
+		if best >= 0 && (p.At.Sub(samples[i-1].At) > MaxSampleGap ||
+			geo.Distance(samples[i-1].Position, p.Position) > stationaryRadiusM) {
 			return best, i
 		}
 		distance := geo.Distance(p.Position, stop)
