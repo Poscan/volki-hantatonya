@@ -83,6 +83,7 @@ type bus struct {
 	dwellUntil time.Time
 	gpsLoss    gpsLoss
 	lastGPS    model.Vehicle
+	trips      []Trip
 }
 
 // Simulator — эмуляция движения всех автобусов.
@@ -309,6 +310,7 @@ func (s *Simulator) publish(at time.Time) {
 		if s.gps != nil {
 			v = b.gpsObservation(s.simNow)
 		}
+		s.recordTrip(b, v, s.simNow)
 		v.UpdatedAt = at
 		vehicles = append(vehicles, v)
 	}

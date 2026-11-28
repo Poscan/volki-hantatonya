@@ -18,6 +18,7 @@ const router = createRouter({
 		{ path: '/map', name: 'map', component: () => import('./pages/LiveMap.vue'), meta: { title: 'Карта' } },
 		{ path: '/runs', name: 'fleet', component: fleetPage, meta: { title: 'Массовый прогон' } },
 		{ path: '/trip', name: 'trip', component: () => import('./pages/SingleTrip.vue'), meta: { title: 'Один рейс' } },
+		{ path: '/analytics', name: 'analytics', component: () => import('./pages/Analytics.vue'), meta: { title: 'Аналитика' } },
 		{ path: '/history', name: 'history', component: () => import('./pages/History.vue'), meta: { title: 'История' } },
 		{ path: '/history/:runId', name: 'archive', component: fleetPage, props: true,
 			meta: { title: 'Сохранённый прогон', section: 'history' } },

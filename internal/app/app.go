@@ -158,6 +158,7 @@ func Run(ctx context.Context, cfg *Config) error {
 				transithttp.NewDemo(routeRepo, runs, log, graph).WithSignalMatcher(matcher),
 				transithttp.NewTrackMatching(gpsMatcher, runs, log),
 				transithttp.NewScenarioDemo(routeRepo, graph),
+				transithttp.NewSimulationAnalytics(sim),
 				transithttp.NewTrafficSignals(data.TrafficSignalsLoaded, signals),
 			).
 				WithMiddlewares(gateway.DisableCORSMiddleware()),

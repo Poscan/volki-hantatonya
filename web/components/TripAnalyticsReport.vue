@@ -1,0 +1,143 @@
+<script setup>
+import { computed } from 'vue';
+import TripAnalyticsCharts from './TripAnalyticsCharts.vue';
+import { localDateTime, seconds, stopStatuses, wholeMeters } from '../shared/format.js';
+
+const props = defineProps({ result: { type: Object, required: true } });
+const trip = computed(() => props.result.trip);
+const report = computed(() => trip.value.report);
+const hasVerdict = computed(() => Boolean(trip.value.finishedAt) && !trip.value.partial);
+const status = computed(() => {
+	if (!trip.value.finishedAt) return 'В пути';
+	if (trip.value.partial) return 'Фрагмент рейса';
+	return report.value.passed ? 'Зачёт' : 'Незачёт';
+});
+const date = (at) => at == null ? '—' : localDateTime.format(new Date(at));
+const percentFormat = new Intl.NumberFormat('ru-RU', { style: 'percent', maximumFractionDigits: 2 });
+const percent = (visited, count) => count ? percentFormat.format(visited / count) : '—';
+const delta = (value) => (value > 0 ? '+' : '') + seconds.format(value) + ' с';
+
+const reasons = computed(() => {
+	const { earlyCount, lateCount, deviations, totalStops } = props.result;
+	const { passed, visited, thresholdM, minDeviationSeconds, earlySeconds, lateSeconds, minStopFraction } = report.value;
+	if (passed) {
+		return [
+			'Подтверждённых сходов с маршрута нет.',
+			'Фактические прибытия уложились в допуски расписания.',
+			'Достигнут минимум по посещённым остановкам (' + percentFormat.format(minStopFraction) + ').',
+		];
+	}
+	const items = [];
+	if (!trip.value.firstObservedAt) items.push('Нет фактических GPS-данных.');
+	if (!totalStops) items.push('В плане нет контрольных остановок.');
+	if (deviations.length) {
+		items.push('Количество подтверждённых сходов — ' + deviations.length + '. Допуск от маршрута ' +
+			wholeMeters.format(thresholdM) + ' м, минимальная длительность схода ' + seconds.format(minDeviationSeconds) + ' с.');
+	}
+	if (earlyCount) items.push('Прибытия раньше допуска в ' + seconds.format(earlySeconds) + ' с — ' + earlyCount + '.');
+	if (lateCount) items.push('Прибытия позже допуска в ' + seconds.format(lateSeconds) + ' с — ' + lateCount + '.');
+	if (totalStops && visited / totalStops < minStopFraction) {
+		items.push('Посещено ' + percent(visited, totalStops) + ' остановок при минимуме ' + percentFormat.format(minStopFraction) + '.');
+	}
+	return items.length ? items : ['В архиве сохранён незачёт без данных для определения причины.'];
+});
+</script>
+
+<template>
+	<section class="card analytics-report" aria-labelledby="analytics-report-title">
+		<div class="analytics-report-heading">
+			<div>
+				<h2 id="analytics-report-title">Рейс {{ trip.id }}</h2>
+				<p>Автобус <strong>{{ trip.vehicleId }}</strong> ({{ trip.plate }}) · маршрут <strong>{{ trip.routeNumber }}</strong></p>
+			</div>
+			<ElTag :type="hasVerdict ? (report.passed ? 'success' : 'danger') : 'info'">{{ status }}</ElTag>
+		</div>
+		<p class="analytics-note">Период {{ date(result.start) }} — {{ date(result.end) }} (UTC+5)</p>
+
+		<TripAnalyticsCharts :result="result" />
+
+		<h3>План и факт по рейсу</h3>
+		<p class="analytics-note">План симуляции рассчитан по ограничениям скорости и средней стоянке на остановках.</p>
+		<dl class="analytics-metrics">
+			<div><dt>Плановое отправление</dt><dd>{{ date(trip.plannedAt) }}</dd></div>
+			<div><dt>Первая GPS-точка</dt><dd>{{ date(trip.firstObservedAt) }}</dd></div>
+			<div><dt>Последняя GPS-точка</dt><dd>{{ date(trip.lastObservedAt) }}</dd></div>
+			<div><dt>Последняя плановая остановка</dt><dd>{{ date(result.lastPlannedStop) }}</dd></div>
+			<div><dt>Последнее подтверждённое прибытие</dt><dd>{{ date(result.lastActualStop) }}</dd></div>
+			<div>
+				<dt>Пройдено остановок за рейс</dt>
+				<dd>{{ percent(report.visited, result.totalStops) }} ({{ report.visited }} из {{ result.totalStops }})</dd>
+			</div>
+		</dl>
+
+		<h3>Остановки за период</h3>
+		<p v-if="result.plannedStops">
+			Из запланированных на период остановок пройдено в этот же период
+			<strong>{{ percent(result.visited, result.plannedStops) }}</strong> ({{ result.visited }} из {{ result.plannedStops }}).
+		</p>
+		<p v-else>На выбранный период остановки не запланированы.</p>
+		<div v-if="result.stops.length" class="analytics-table" role="region" aria-label="Расписание и прибытия за период" tabindex="0">
+			<table>
+				<thead>
+					<tr>
+						<th scope="col">Остановка</th>
+						<th scope="col">По плану</th>
+						<th scope="col">По факту</th>
+						<th scope="col">Разница</th>
+						<th scope="col">Статус</th>
+					</tr>
+				</thead>
+				<tbody>
+					<tr v-for="(stop, index) in result.stops" :key="index">
+						<th scope="row">{{ stop.name }}</th>
+						<td>{{ date(stop.planned) }}</td>
+						<td>{{ date(stop.actual) }}</td>
+						<td>{{ stop.actual ? delta(stop.deltaSeconds) : '—' }}</td>
+						<td>{{ stopStatuses[stop.status] ?? stop.status }}</td>
+					</tr>
+				</tbody>
+			</table>
+		</div>
+		<p v-else>За выбранный период нет плановых или фактических прибытий.</p>
+
+		<h3>Сходы с маршрута</h3>
+		<p v-if="!result.deviations.length">Подтверждённых сходов за рейс нет.</p>
+		<template v-else>
+			<p>За весь рейс — {{ result.deviations.length }}, пересекают период — {{ result.periodDeviationCount }}.
+				Длительность и расстояние указаны за каждый сход целиком.</p>
+			<div class="analytics-table" role="region" aria-label="Все сходы с маршрута за рейс" tabindex="0">
+				<table>
+					<thead>
+						<tr>
+							<th scope="col">Начало</th>
+							<th scope="col">Конец</th>
+							<th scope="col">Улица по плану</th>
+							<th scope="col">Длительность</th>
+							<th scope="col">Макс. отклонение</th>
+							<th scope="col">Период</th>
+						</tr>
+					</thead>
+					<tbody>
+						<tr v-for="event in result.deviations" :key="event.startIndex">
+							<td>{{ date(event.startedAt) }}</td>
+							<td>{{ date(event.endedAt) }}</td>
+							<td>{{ event.street || '—' }}</td>
+							<td>{{ seconds.format(event.durationSeconds) }} с</td>
+							<td>{{ wholeMeters.format(event.maxDistanceM) }} м</td>
+							<td>{{ event.inPeriod == null ? 'Время неизвестно' : event.inPeriod ? 'Пересекает период' : 'Вне периода' }}</td>
+						</tr>
+					</tbody>
+				</table>
+			</div>
+		</template>
+
+		<template v-if="hasVerdict">
+			<h3>Причины {{ report.passed ? 'зачёта' : 'незачёта' }} по всему рейсу</h3>
+			<ul class="analytics-reasons">
+				<li v-for="reason in reasons" :key="reason">{{ reason }}</li>
+			</ul>
+		</template>
+		<p v-else-if="trip.partial" class="analytics-note">Автобус уже был на маршруте при старте симуляции. Отчёт охватывает только наблюдаемый фрагмент, итогового вердикта по нему нет.</p>
+		<p v-else class="analytics-note">Итоговый вердикт появится после завершения рейса.</p>
+	</section>
+</template>

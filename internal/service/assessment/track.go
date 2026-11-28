@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	"surgut-transit/internal/model"
 	"surgut-transit/pkg/geo"
 )
 
@@ -41,6 +42,16 @@ func newAnalyzer(path geo.Polyline, streets []string, checkpoints []Checkpoint, 
 		path: path, streets: streets, checkpoints: checkpoints, rules: rules,
 		active: Deviation{StartIndex: -1},
 	}
+}
+
+// AnalyzeSimulationTrip evaluates observations from the map simulator.
+func AnalyzeSimulationTrip(route *model.Route, checkpoints []Checkpoint, samples []Sample, finished bool) Report {
+	analyzer := newAnalyzer(route.Line, route.SegmentStreet, checkpoints, DefaultRules())
+	analyzer.isSignal = knownSignalPosition(route, nil)
+	for _, sample := range samples {
+		analyzer.Add(sample)
+	}
+	return analyzer.Report(finished)
 }
 
 // Add buffers one observation as lookahead for the smoother. A finished

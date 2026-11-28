@@ -6,6 +6,7 @@ const navigation = [
 	{ name: 'map', label: 'Карта' },
 	{ name: 'fleet', label: 'Массовый прогон' },
 	{ name: 'trip', label: 'Один рейс' },
+	{ name: 'analytics', label: 'Аналитика' },
 	{ name: 'history', label: 'История' },
 ];
 </script>

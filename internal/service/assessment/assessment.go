@@ -214,6 +214,12 @@ func firstArrival(samples []Sample, from int, stop geo.Point, isSignal func(geo.
 	return best, len(samples)
 }
 
+// DistanceToRoute measures the raw position against a nonempty planned line.
+func DistanceToRoute(points []geo.Point, position geo.Point) float64 {
+	distance, _ := nearest(points, position)
+	return distance
+}
+
 func nearest(points []geo.Point, position geo.Point) (float64, int) {
 	distance, segment, _ := nearestProjection(points, position, 0, 0)
 	return distance, max(0, segment)
