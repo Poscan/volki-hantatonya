@@ -1,14 +1,19 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue';
+import { ElOption, ElSelect } from 'element-plus';
+import 'element-plus/es/components/select/style/css';
+import 'element-plus/es/components/option/style/css';
 import TripAnalyticsReport from '../components/TripAnalyticsReport.vue';
-import { localDateTime } from '../shared/format.js';
 import { buildTripAnalytics, parsePeriod, tripPeriod } from '../shared/trip-analytics.js';
+import { numberedTrips, routeVehicles, tripDay, vehicleDays } from '../shared/trip-picker.js';
 import './analytics.css';
 
 const base = '/api/v1/simulation/trips';
 const trips = shallowRef([]);
 const result = shallowRef(null);
 const routeId = ref('');
+const vehicleId = ref('');
+const day = ref('');
 const tripId = ref('');
 const from = ref('');
 const to = ref('');
@@ -25,7 +30,11 @@ let request;
 const routes = computed(() => [...new Map(trips.value.map((trip) => [trip.routeId, trip.routeNumber]))]
 	.sort((a, b) => a[1].localeCompare(b[1], 'ru', { numeric: true })));
 const routeTrips = computed(() => trips.value.filter((trip) => trip.routeId === routeId.value));
-const selectedTrip = computed(() => routeTrips.value.find((trip) => trip.id === tripId.value));
+const vehicles = computed(() => routeVehicles(routeTrips.value));
+const vehicleTrips = computed(() => routeTrips.value.filter((trip) => trip.vehicleId === vehicleId.value));
+const days = computed(() => vehicleDays(vehicleTrips.value));
+const dayTrips = computed(() => numberedTrips(vehicleTrips.value.filter((trip) => tripDay(trip) === day.value)));
+const selectedTrip = computed(() => dayTrips.value.find((trip) => trip.id === tripId.value));
 
 async function load(url, label, onSuccess, onMissing) {
 	request?.abort();
@@ -53,12 +62,28 @@ function loadTrips() {
 	load(base, 'рейсы симуляции', (data) => {
 		trips.value = data.trips;
 		if (!routes.value.some(([id]) => id === routeId.value)) routeId.value = routes.value[0]?.[0] ?? '';
-		if (!selectedTrip.value) selectRoute();
+		keepSelection();
 	});
 }
 
+function keepSelection() {
+	if (!vehicles.value.some(({ id }) => id === vehicleId.value)) selectRoute();
+	else if (!days.value.some(({ id }) => id === day.value)) selectVehicle();
+	else if (!selectedTrip.value) selectDay();
+}
+
 function selectRoute() {
-	tripId.value = '';
+	vehicleId.value = vehicles.value[0]?.id ?? '';
+	selectVehicle();
+}
+
+function selectVehicle() {
+	day.value = days.value[0]?.id ?? '';
+	selectDay();
+}
+
+function selectDay() {
+	tripId.value = dayTrips.value.at(-1)?.id ?? '';
 	selectTrip();
 }
 
@@ -127,22 +152,32 @@ onUnmounted(() => {
 			<p class="analytics-note">Данные поступают из симуляции на карте. Время указано по Сургуту (UTC+5).</p>
 			<p v-if="!trips.length && !loading && !error" role="status">В симуляции пока нет рейсов.</p>
 			<form v-if="trips.length" class="analytics-form" @submit.prevent="generate">
-				<label>
-					Маршрут
-					<select v-model="routeId" :disabled="!!loading" @change="selectRoute">
-						<option v-for="[id, number] in routes" :key="id" :value="id">{{ number }}</option>
-					</select>
-				</label>
-				<label>
-					Рейс
-					<select v-model="tripId" :disabled="!!loading" @change="selectTrip">
-						<option value="" disabled>Выберите рейс</option>
-						<option v-for="item in routeTrips" :key="item.id" :value="item.id">
-							{{ item.plate }} · {{ localDateTime.format(new Date(item.startedAt)) }} ·
-							{{ item.finishedAt ? 'завершён' : 'в пути' }}{{ item.partial ? ' (фрагмент)' : '' }}
-						</option>
-					</select>
-				</label>
+				<div class="analytics-field">
+					<span id="analytics-route">Маршрут</span>
+					<ElSelect v-model="routeId" filterable aria-labelledby="analytics-route" :disabled="!!loading"
+						no-match-text="Нет такого маршрута" @change="selectRoute">
+						<ElOption v-for="[id, number] in routes" :key="id" :value="id" :label="number" />
+					</ElSelect>
+				</div>
+				<div class="analytics-field">
+					<span id="analytics-vehicle">Машина</span>
+					<ElSelect v-model="vehicleId" filterable aria-labelledby="analytics-vehicle" :disabled="!!loading"
+						no-match-text="Нет такой машины" @change="selectVehicle">
+						<ElOption v-for="item in vehicles" :key="item.id" :value="item.id" :label="item.plate" />
+					</ElSelect>
+				</div>
+				<div class="analytics-field">
+					<span id="analytics-day">Дата</span>
+					<ElSelect v-model="day" aria-labelledby="analytics-day" :disabled="!!loading" @change="selectDay">
+						<ElOption v-for="item in days" :key="item.id" :value="item.id" :label="item.label" />
+					</ElSelect>
+				</div>
+				<div class="analytics-field analytics-field--wide">
+					<span id="analytics-trip">Рейс и время</span>
+					<ElSelect v-model="tripId" aria-labelledby="analytics-trip" :disabled="!!loading" @change="selectTrip">
+						<ElOption v-for="item in dayTrips" :key="item.id" :value="item.id" :label="item.label" />
+					</ElSelect>
+				</div>
 				<label>
 					Начало периода
 					<input v-model="from" type="datetime-local" step="1" required :disabled="!selectedTrip || !!loading" @input="periodError = ''">

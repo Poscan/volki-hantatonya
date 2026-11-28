@@ -76,6 +76,7 @@ type Assessment struct {
 // TelemetryPoint — точка графиков аналитики: скорость и удаление от маршрута.
 type TelemetryPoint struct {
 	At        time.Time `json:"at"`
+	Position  geo.Point `json:"position"`
 	SpeedKMH  float64   `json:"speedKmh"`
 	DistanceM float64   `json:"distanceM"`
 	// GapBefore — перед точкой был разрыв GPS
@@ -92,4 +93,5 @@ type Analytics struct {
 	Telemetry       []TelemetryPoint `json:"telemetry"`
 	GPSOutages      []GPSOutage      `json:"gpsOutages"`
 	PlannedEvents   []PlannedEvent   `json:"plannedEvents"`
+	PlannedPath     []geo.Point      `json:"plannedPath"`
 }

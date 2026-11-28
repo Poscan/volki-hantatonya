@@ -75,6 +75,7 @@ func (s *Service) Analytics(id string, thresholdM float64) (*tripmodel.Analytics
 		Telemetry:       make([]tripmodel.TelemetryPoint, 0, len(trip.Samples)),
 		GPSOutages:      trip.Outages,
 		PlannedEvents:   trip.PlannedEvents,
+		PlannedPath:     trip.Route.Line.Points,
 		Report:          tripmodel.Assessment{Report: report, Deviations: make([]tripmodel.TimedDeviation, 0, len(report.Deviations))},
 	}
 	if detail.PlannedEvents == nil {
@@ -88,6 +89,7 @@ func (s *Service) Analytics(id string, thresholdM float64) (*tripmodel.Analytics
 	for i, sample := range trip.Samples {
 		point := tripmodel.TelemetryPoint{
 			At:        sample.At,
+			Position:  sample.Position,
 			SpeedKMH:  sample.SpeedKMH,
 			DistanceM: assessment.DistanceToRoute(trip.Route.Line.Points, sample.Position),
 		}

@@ -1,8 +1,10 @@
 <script setup>
 import { computed } from 'vue';
 import TripAnalyticsCharts from './TripAnalyticsCharts.vue';
+import TripAnalyticsMap from './TripAnalyticsMap.vue';
+import { plannedEventChecks } from '../shared/planned-events.js';
 import { tripAnalyticsExport } from '../shared/trip-analytics.js';
-import { localDateTime, seconds, stopStatuses, wholeMeters } from '../shared/format.js';
+import { durationText, localDateTime, problemLabels, seconds, stopStatuses, wholeMeters } from '../shared/format.js';
 
 const props = defineProps({ result: { type: Object, required: true } });
 const trip = computed(() => props.result.trip);
@@ -18,7 +20,23 @@ const percentFormat = new Intl.NumberFormat('ru-RU', { style: 'percent', maximum
 const percent = (visited, count) => count ? percentFormat.format(visited / count) : '—';
 const delta = (value) => (value > 0 ? '+' : '') + seconds.format(value) + ' с';
 
+const checks = computed(() => plannedEventChecks(trip.value));
+const problems = computed(() => (trip.value.problems ?? []).map((problem) => problemLabels[problem] ?? problem).join(', '));
+
+const gapReason = computed(() => {
+	const gaps = report.value.gaps ?? [];
+	if (!gaps.length) return null;
+	const longest = Math.max(...gaps.map((gap) => (Date.parse(gap.to) - Date.parse(gap.from)) / 1000));
+	return 'Разрывов GPS - ' + gaps.length + ', самый длинный ' + durationText(longest) +
+		'. Сход во время разрыва не проверить.';
+});
+
 const reasons = computed(() => {
+	const items = verdictReasons.value;
+	return gapReason.value ? [...items, gapReason.value] : items;
+});
+
+const verdictReasons = computed(() => {
 	const { earlyCount, lateCount, deviations, totalStops } = props.result;
 	const { passed, visited, thresholdM, minDeviationSeconds, earlySeconds, lateSeconds, minStopFraction } = report.value;
 	if (passed) {
@@ -71,6 +89,7 @@ function downloadReport() {
 			<div>
 				<h2 id="analytics-report-title">Рейс {{ trip.id }}</h2>
 				<p>Автобус <strong>{{ trip.vehicleId }}</strong> ({{ trip.plate }}) · маршрут <strong>{{ trip.routeNumber }}</strong></p>
+				<p v-if="problems">Заложено генератором: <strong>{{ problems }}</strong></p>
 			</div>
 			<div class="analytics-report-actions">
 				<ElTag :type="hasVerdict ? (report.passed ? 'success' : 'danger') : 'info'">{{ status }}</ElTag>
@@ -78,6 +97,8 @@ function downloadReport() {
 			</div>
 		</div>
 		<p class="analytics-note">Период {{ date(result.start) }} — {{ date(result.end) }} (UTC+5)</p>
+
+		<TripAnalyticsMap :trip="trip" />
 
 		<TripAnalyticsCharts :result="result" />
 
@@ -150,6 +171,33 @@ function downloadReport() {
 							<td>{{ seconds.format(event.durationSeconds) }} с</td>
 							<td>{{ wholeMeters.format(event.maxDistanceM) }} м</td>
 							<td>{{ event.inPeriod == null ? 'Время неизвестно' : event.inPeriod ? 'Пересекает период' : 'Вне периода' }}</td>
+						</tr>
+					</tbody>
+				</table>
+			</div>
+		</template>
+
+		<template v-if="checks.length">
+			<h3>Заложено генератором и найдено</h3>
+			<p class="analytics-note">Сверка за весь рейс: событие найдено, если найденное пересекается с заложенным по времени (+-30 с).</p>
+			<div class="analytics-table" role="region" aria-label="Заложенные события и что нашёл детектор" tabindex="0">
+				<table>
+					<thead>
+						<tr>
+							<th scope="col">Заложено</th>
+							<th scope="col">Время</th>
+							<th scope="col">Где</th>
+							<th scope="col">Ожидаем</th>
+							<th scope="col">Найдено</th>
+						</tr>
+					</thead>
+					<tbody>
+						<tr v-for="(check, index) in checks" :key="index">
+							<th scope="row">{{ check.kind }}</th>
+							<td>{{ check.time }}</td>
+							<td>{{ check.place }}</td>
+							<td>{{ check.expected }}</td>
+							<td :class="check.ok ? 'analytics-checks-ok' : 'analytics-checks-bad'">{{ check.ok ? 'OK' : 'Нет' }} · {{ check.result }}</td>
 						</tr>
 					</tbody>
 				</table>
