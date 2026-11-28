@@ -3,7 +3,7 @@ import L from 'leaflet';
 const cityCenter = [61.254, 73.396];
 const cityBounds = [[61.17, 73.14], [61.37, 73.66]];
 const minZoom = 12;
-const maxZoom = 17;
+const maxZoom = 16;
 
 export function createCityMap(canvas) {
 	const map = L.map(canvas, {
@@ -16,8 +16,7 @@ export function createCityMap(canvas) {
 	}).setView(cityCenter, 13);
 	L.control.zoom({ position: 'topright' }).addTo(map);
 	// Тайлы отдаёт бэкенд из своего кэша на диске (сам ходит в OpenStreetMap
-	// за недостающими). Границы и масштабы выше совпадают с tiles в configs/*.yml —
-	// это проверяет internal/app/config_test.go.
+	// за недостающими). Границы и масштабы выше совпадают с tiles в configs/*.yml.
 	L.tileLayer('/tiles/{z}/{x}/{y}.png', {
 		minZoom,
 		maxZoom,

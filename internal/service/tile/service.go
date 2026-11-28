@@ -61,16 +61,11 @@ func NewService(cfg Config, client service.TileClient, repo service.TileReposito
 // Wait ждёт фоновые обновления устаревших тайлов.
 func (s *Service) Wait() { s.bg.Wait() }
 
-// Get — тайл из кэша или с сервера тайлов. Тайлы максимального масштаба
-// на диске не кэшируются и всегда берутся с сервера тайлов. Свежий тайл с диска отдаётся сразу;
+// Get — тайл из кэша или с сервера тайлов. Свежий тайл с диска отдаётся сразу;
 // устаревший тоже, а перепроверяется в фоне; отсутствующий скачивается.
 func (s *Service) Get(ctx context.Context, t tilemodel.Coord) (*tilemodel.Tile, error) {
 	if !s.InRange(t, boundsMarginTiles) {
 		return nil, domain.NewOutOfRangeError(t.String())
-	}
-
-	if t.Z == s.cfg.MaxZoom {
-		return s.passThrough(ctx, t)
 	}
 
 	data, m, err := s.repo.Find(t)
@@ -95,24 +90,6 @@ func (s *Service) Get(ctx context.Context, t tilemodel.Coord) (*tilemodel.Tile, 
 	}
 
 	return s.fetchOnce(ctx, t)
-}
-
-// passThrough берёт тайл с сервера тайлов, ничего не сохраняя. Срок годности
-// из ответа уходит в Cache-Control: повторы гасит кэш браузера.
-func (s *Service) passThrough(ctx context.Context, t tilemodel.Coord) (*tilemodel.Tile, error) {
-	select {
-	case s.sem <- struct{}{}:
-		defer func() { <-s.sem }()
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-
-	resp, err := s.client.Fetch(ctx, t, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return &tilemodel.Tile{Data: resp.Data, Expires: resp.Meta.Expires, Source: tilemodel.FromBypass}, nil
 }
 
 func (s *Service) claimRevalidation(t tilemodel.Coord) bool {
