@@ -25,6 +25,7 @@
 	const routeLayer = L.layerGroup().addTo(map);
 	const stopLayer = L.layerGroup().addTo(map);
 	const busLayer = L.layerGroup().addTo(map);
+	const setTripRoutes = attachTripDemo(map, [routeLayer, stopLayer, busLayer]);
 
 	// ---------- UI ----------
 	const el = (id) => document.getElementById(id);
@@ -112,6 +113,7 @@
 			(n.osm_timestamp ? `<br>Данные OSM на ${escapeHTML(n.osm_timestamp)}` : '') +
 			(n.source ? `<br>Источник: ${escapeHTML(n.source)}` : '');
 
+		setTripRoutes(routesResp.routes || []);
 		fitRoutes([...state.routes.values()]);
 		updateStopsVisibility();
 	}

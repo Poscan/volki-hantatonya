@@ -228,3 +228,34 @@ h1 { margin: 0; font-size: 17px; }
 	.panel { top: auto; bottom: 8px; left: 8px; right: 8px; width: auto; max-height: 55vh; }
 	.panel.is-collapsed { bottom: 8px; }
 }
+
+.trip { margin-top: 12px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
+.trip summary { font-weight: 600; cursor: pointer; }
+.trip form, .trip form label { display: grid; gap: 4px; }
+.trip form { gap: 8px; margin-top: 8px; }
+.trip form label { font-size: 12px; }
+.trip form input, .trip form select {
+	min-width: 0;
+	width: 100%;
+	padding: 5px 6px;
+	color: var(--fg);
+	background: var(--bg);
+	border: 1px solid var(--line);
+	border-radius: 5px;
+	font: inherit;
+}
+.trip__run { border: 0; border-radius: 6px; padding: 7px; color: #fff; background: #1565c0; font: inherit; cursor: pointer; }
+.trip__run:disabled { opacity: 0.55; cursor: default; }
+.trip__legend, .trip__actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; font-size: 12px; }
+.trip__actions a { color: var(--accent); }
+.trip__legend i { display: inline-block; width: 13px; height: 3px; margin-right: 4px; vertical-align: middle; }
+.trip__legend .trip__plan { background: #1565c0; }
+.trip__legend .trip__actual { background: #087e69; }
+.trip__legend .trip__deviation { background: #c6253b; }
+.trip__status, .trip p { margin: 6px 0; font-size: 12px; }
+.trip h2 { margin: 10px 0 4px; font-size: 17px; }
+.trip ul { padding-left: 16px; font-size: 12px; }
+.trip li + li { margin-top: 4px; }
+.trip li .link-btn { text-align: left; }
+.trip__pass { color: var(--ok); }
+.trip__fail { color: var(--err); }

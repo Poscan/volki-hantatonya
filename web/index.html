@@ -14,7 +14,7 @@
 		<header class="panel__header">
 			<div>
 				<h1>Автобусы Сургута</h1>
-				<p class="panel__sub">Фейковые маршруты по реальным улицам OSM</p>
+				<p class="panel__sub">Симулятор движения и контроль рейсов</p>
 			</div>
 			<button id="panel-toggle" class="icon-btn" type="button" aria-label="Свернуть панель" aria-expanded="true">‹</button>
 		</header>
@@ -24,6 +24,34 @@
 				<span class="status__dot"></span>
 				<span class="status__text">Подключение…</span>
 			</div>
+
+			<details id="trip" class="trip">
+				<summary>Проверка рейса</summary>
+				<form id="trip-form">
+					<label>Маршрут <select id="trip-route" required></select></label>
+					<label>Сценарий
+						<select id="trip-scenario">
+							<option value="incidents">С нарушениями</option>
+							<option value="normal">По расписанию</option>
+						</select>
+					</label>
+					<label>Допуск от маршрута, м <input id="trip-threshold" type="number" min="25" max="250" value="65" required></label>
+					<button id="trip-run" class="trip__run" type="submit" disabled>Проверить рейс</button>
+				</form>
+				<p id="trip-status" role="status" class="trip__status" hidden></p>
+				<div id="trip-result" hidden>
+					<div class="trip__legend">
+						<span><i class="trip__plan"></i>План</span>
+						<span><i class="trip__actual"></i>GPS-трек</span>
+						<span><i class="trip__deviation"></i>Сход</span>
+					</div>
+					<div class="trip__actions">
+						<button id="trip-replay" type="button" class="link-btn">Проиграть трек</button>
+						<a id="trip-export" download>Скачать JSON</a>
+					</div>
+					<div id="trip-report"></div>
+				</div>
+			</details>
 
 			<dl class="stats">
 				<div><dt>Автобусов</dt><dd id="stat-buses">—</dd></div>
@@ -47,6 +75,7 @@
 	</aside>
 
 	<script src="vendor/leaflet/leaflet.js"></script>
+	<script src="trip.js"></script>
 	<script src="app.js"></script>
 </body>
 </html>

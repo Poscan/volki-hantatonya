@@ -1,0 +1,142 @@
+package assessment
+
+import (
+	"math"
+	"sort"
+	"time"
+
+	"surgut-transit/internal/model"
+	"surgut-transit/pkg/geo"
+)
+
+const (
+	Normal    = "normal"
+	Incidents = "incidents"
+)
+
+type Event struct {
+	Kind string    `json:"kind"`
+	From time.Time `json:"from"`
+	To   time.Time `json:"to"`
+}
+
+type Trip struct {
+	ID        string      `json:"id"`
+	VehicleID string      `json:"vehicleId"`
+	RouteID   string      `json:"routeId"`
+	Scenario  string      `json:"scenario"`
+	PlannedAt time.Time   `json:"plannedAt"`
+	Path      []geo.Point `json:"path"`
+	Telemetry []Sample    `json:"telemetry"`
+	Injected  []Event     `json:"injected"`
+	Report    Report      `json:"report"`
+}
+
+type checkpoint struct {
+	name     string
+	distance float64
+}
+
+// Demo generates a single circuit with a fixed schedule. Only its GPS samples
+// are passed to Analyze. Injected events are kept as independent reference data.
+func Demo(route *model.Route, scenario string, start time.Time, threshold float64) Trip {
+	trip := Trip{
+		ID: route.ID + "-" + scenario, VehicleID: "demo-01", RouteID: route.ID, Scenario: scenario,
+		PlannedAt: start, Path: route.Line.Points, Injected: []Event{},
+	}
+	var stops []checkpoint
+	for _, stop := range route.Stops {
+		stops = append(stops, checkpoint{stop.Name, stop.Distance})
+	}
+	if len(stops) == 0 {
+		stops = []checkpoint{
+			{"Контрольная точка 1", route.Length() / 4},
+			{"Контрольная точка 2", route.Length() / 2},
+			{"Контрольная точка 3", route.Length() * 3 / 4},
+		}
+	}
+	var checkpoints []Checkpoint
+	distance, offset := 0.0, time.Duration(0)
+	for _, stop := range stops {
+		trip.Telemetry = appendLeg(trip.Telemetry, route.Line, distance, stop.distance, start.Add(offset))
+		last := trip.Telemetry[len(trip.Telemetry)-1]
+		checkpoints = append(checkpoints, Checkpoint{Name: stop.name, Position: last.Position, Planned: last.At})
+		for i := 1; i <= 3; i++ {
+			last.At = last.At.Add(SampleInterval)
+			trip.Telemetry = append(trip.Telemetry, last)
+		}
+		distance, offset = stop.distance, last.At.Sub(start)
+	}
+	trip.Telemetry = appendLeg(trip.Telemetry, route.Line, distance, route.Length(), start.Add(offset))
+	if scenario == Incidents {
+		trip.Telemetry, trip.Injected = inject(trip.Telemetry, route.Line)
+	}
+	trip.Report = Analyze(route.Line, route.SegmentStreet, checkpoints, trip.Telemetry, threshold)
+	return trip
+}
+
+func appendLeg(samples []Sample, path geo.Polyline, from, to float64, at time.Time) []Sample {
+	const metersPerStep = 45
+	steps := max(1, int(math.Ceil((to-from)/metersPerStep)))
+	first := 0
+	if len(samples) != 0 {
+		first = 1 // the last dwell sample already covers the first instant
+	}
+	for i := first; i <= steps; i++ {
+		progress := float64(i) / float64(steps)
+		position, bearing := path.At(from + (to-from)*progress*progress*(3-2*progress))
+		speed := (to - from) * 6 * progress * (1 - progress) / float64(steps) / SampleInterval.Seconds()
+		samples = append(samples, Sample{
+			At: at.Add(time.Duration(i) * SampleInterval), Position: position, Bearing: bearing, SpeedKMH: speed * 3.6,
+		})
+	}
+	return samples
+}
+
+func inject(samples []Sample, path geo.Polyline) ([]Sample, []Event) {
+	event := func(kind string, first, last int) Event {
+		return Event{Kind: kind, From: samples[first].At, To: samples[last].At}
+	}
+	delayFrom := samples[0].At
+	for i := range samples {
+		samples[i].At = samples[i].At.Add(75 * time.Second)
+	}
+	events := []Event{{Kind: "late_start", From: delayFrom, To: samples[0].At}}
+	last := len(samples) - 1
+	if last < 25 {
+		return samples, events
+	}
+
+	// The synthetic excursions leave and rejoin the planned path. Choose a
+	// direction away from the entire planned geometry, including the return leg.
+	for _, percent := range []int{32, 62} {
+		middle := last * percent / 100
+		first, end := middle-3, middle+3
+		center := samples[middle].Position
+		north, east := 0.0, 0.0
+		best := 0.0
+		for direction := range 8 {
+			angle := float64(direction) * math.Pi / 4
+			n, e := math.Cos(angle), math.Sin(angle)
+			distance, _ := nearest(path.Points, shift(center, n*260, e*260))
+			if distance > best {
+				north, east, best = n, e, distance
+			}
+		}
+		for i := first; i <= end; i++ {
+			meters := 260 * math.Sin(math.Pi*float64(i-first+1)/float64(end-first+2))
+			samples[i].Position = shift(samples[i].Position, north*meters, east*meters)
+		}
+		events = append(events, event("deviation", first, end))
+	}
+	outlier, gap := last/8, last*83/100
+	samples[outlier].Position = shift(samples[outlier].Position, 340, 340)
+	events = append(events, event("gps_spike", outlier, outlier), event("gps_gap", gap, gap+2))
+	sort.SliceStable(events, func(i, j int) bool { return events[i].From.Before(events[j].From) })
+	return append(samples[:gap:gap], samples[gap+3:]...), events
+}
+
+func shift(p geo.Point, north, east float64) geo.Point {
+	const metersPerDegree = 111195.08
+	return geo.Point{Lat: p.Lat + north/metersPerDegree, Lon: p.Lon + east/(metersPerDegree*math.Cos(p.Lat*math.Pi/180))}
+}

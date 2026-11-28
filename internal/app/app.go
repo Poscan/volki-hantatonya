@@ -12,6 +12,7 @@ import (
 
 	asset "surgut-transit"
 	transitgrpc "surgut-transit/internal/handler/grpc"
+	transithttp "surgut-transit/internal/handler/http"
 	"surgut-transit/internal/model"
 	"surgut-transit/internal/repository/memory"
 	"surgut-transit/internal/roadnet"
@@ -104,7 +105,7 @@ func Run(ctx context.Context, cfg *Config) error {
 		).
 		AddStreamInterceptors(pvinterceptor.StreamServerInterceptor(validator)).
 		AddServices(
-			gateway.NewPrefixGateway("/api", transitgrpc.NewTransitHandler(transitSvc)).
+			gateway.NewPrefixGateway("/api", transitgrpc.NewTransitHandler(transitSvc), transithttp.NewDemo(routeRepo)).
 				WithMiddlewares(gateway.DisableCORSMiddleware()),
 			gateway.NewSwaggerService(cfg.Env != "prod", asset.OpenAPISpec, asset.OpenAPISpecName),
 			gateway.NewStaticService("/app", web),
