@@ -18,8 +18,9 @@ const completedTripsPerBus = 2
 // и момент пропадания GPS.
 type tripState struct {
 	tripmodel.Trip
-	lap    int
-	lostAt time.Time
+	lap      int
+	lostAt   time.Time
+	arrivals []stopArrival
 }
 
 func (s *Simulator) Trips() []tripmodel.Summary {
@@ -112,15 +113,17 @@ func (trip *tripState) record(v vehiclemodel.Vehicle, at time.Time, force bool) 
 
 func (s *Simulator) newTrip(b *bus, start time.Time, distance float64) tripState {
 	id := b.state.ID + "-" + strconv.FormatInt(start.UnixMilli(), 36) + "-" + strconv.Itoa(b.state.Laps+1)
+	arrivals := s.nominalArrivals(b.route, start, distance)
 	return tripState{
 		Trip: tripmodel.Trip{
 			Summary: tripmodel.Summary{
 				ID: id, VehicleID: b.state.ID, Plate: b.state.Plate, RouteID: b.route.ID, RouteNumber: b.route.Number,
 				StartedAt: start, Partial: distance > 0,
 			},
-			Route: b.route, Checkpoints: s.tripSchedule(b.route, start, distance),
+			Route: b.route, Checkpoints: checkpointsFor(b.route, arrivals),
 		},
-		lap: b.state.Laps,
+		lap:      b.state.Laps,
+		arrivals: arrivals,
 	}
 }
 
@@ -132,7 +135,10 @@ type stopArrival struct {
 }
 
 func (s *Simulator) tripSchedule(route *routemodel.Route, start time.Time, distance float64) []tripmodel.Checkpoint {
-	arrivals := s.nominalArrivals(route, start, distance)
+	return checkpointsFor(route, s.nominalArrivals(route, start, distance))
+}
+
+func checkpointsFor(route *routemodel.Route, arrivals []stopArrival) []tripmodel.Checkpoint {
 	checkpoints := make([]tripmodel.Checkpoint, 0, len(arrivals))
 	for _, arrival := range arrivals {
 		stop := route.Stops[arrival.stop]
@@ -168,9 +174,32 @@ func (s *Simulator) nominalArrivals(route *routemodel.Route, start time.Time, di
 
 func (s *Simulator) nominalEngine() *Simulator {
 	cfg := s.cfg
-	cfg.DwellMin = cfg.DwellMin + (cfg.DwellMax-cfg.DwellMin)/2
+	cfg.DwellMin = s.meanDwell()
 	cfg.DwellMax = cfg.DwellMin
 	return &Simulator{cfg: cfg, rnd: rand.New(rand.NewPCG(0, 0))}
+}
+
+func (s *Simulator) meanDwell() time.Duration {
+	return s.cfg.DwellMin + (s.cfg.DwellMax-s.cfg.DwellMin)/2
+}
+
+func (b *bus) scheduledDeparture(ready time.Time, dwell time.Duration) time.Time {
+	if len(b.trips) == 0 {
+		return ready
+	}
+	for _, arrival := range b.trips[len(b.trips)-1].arrivals {
+		if arrival.stop == b.state.NextStop {
+			return later(ready, arrival.at.Add(dwell))
+		}
+	}
+	return ready
+}
+
+func later(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
 }
 
 func stopsFrom(route *routemodel.Route, distance float64) int {
