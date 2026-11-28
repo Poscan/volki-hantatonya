@@ -7,3 +7,9 @@ services:
     restart: unless-stopped
     ports:
       - "8080:8080"
+    volumes:
+      # кэш дорог OSM и тайлов переживает выкатку: контейнер не качает их заново
+      - app-data:/app/data
+
+volumes:
+  app-data:

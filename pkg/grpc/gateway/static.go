@@ -10,7 +10,11 @@ import (
 	"google.golang.org/grpc"
 )
 
-const indexFile = "index.html"
+const (
+	indexFile = "index.html"
+	// assetsDir — файлы сборки Vite с хэшем в имени
+	assetsDir = "assets/"
+)
 
 // StaticService раздаёт встроенный фронт по префиксу; корень сайта
 // перенаправляет на него.
@@ -41,11 +45,23 @@ func (s *StaticService) RegisterGateway(_ context.Context, mux *runtime.ServeMux
 
 func (s *StaticService) serve(w http.ResponseWriter, r *http.Request, _ map[string]string) {
 	name := strings.TrimPrefix(r.URL.Path, s.prefix+"/")
+	asset := strings.HasPrefix(name, assetsDir)
 	if info, err := fs.Stat(s.files, name); name == "" || err != nil || info.IsDir() {
+		// пропавший после обновления файл сборки — 404, а не index.html вместо скрипта
+		if asset {
+			http.NotFound(w, r)
+
+			return
+		}
 		name = indexFile
 	}
-	if name == indexFile {
-		w.Header().Set("Cache-Control", "no-cache")
+	switch {
+	case name == indexFile:
+		// всегда перепроверяется: в нём ссылки на файлы новой сборки
+		w.Header().Set("Cache-Control", "no-store")
+	case asset:
+		// имя содержит хэш содержимого: файл не меняется
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	}
 
 	http.ServeFileFS(w, r, s.files, name)

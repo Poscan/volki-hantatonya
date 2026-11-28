@@ -3,8 +3,11 @@ name: Docker Image CI
 on:
   push:
     branches: [ "master" ]
-  pull_request:
-    branches: [ "master" ]
+
+# выкатки идут по очереди: старый прогон не перетрёт новый
+concurrency:
+  group: deploy-master
+  cancel-in-progress: false
 
 env:
   IMAGE_DOCKERHUB: placdevwork/hacktontemplate
@@ -21,7 +24,7 @@ jobs:
       - name: Build image
         run: |
           cd ${{ env.DIR_WEBAPP }}
-          docker build . --file Dockerfile --tag ${{ env.IMAGE_DOCKERHUB }}:latest
+          docker build . --pull --file Dockerfile --tag ${{ env.IMAGE_DOCKERHUB }}:latest
       - name: Login no Docker Hub
         uses: docker/login-action@v2.1.0
         with:
@@ -38,22 +41,35 @@ jobs:
           username: root
           password: k+_craFfn7q#WZ
           port: 22
+          command_timeout: 20m
           script: |
             set -e
             cd /opt/hacktontemplate
+            IMAGE=${{ env.IMAGE_DOCKERHUB }}:latest
 
-            # 1. Явно удаляем локальный образ, чтобы pull гарантированно скачал свежий
-            docker image rm -f placdevwork/hacktontemplate:latest || true
-
-            # 2. Скачиваем свежий образ
             docker compose pull
-
-            # 3. Принудительно пересоздаём контейнер (без кеша/без «up-to-date»)
             docker compose up -d --force-recreate --remove-orphans
 
-            # 4. Чистим старые слои
-            docker image prune -f
+            # контейнер обязан работать на только что скачанном образе
+            want=$(docker image inspect "$IMAGE" --format '{{.Id}}')
+            container=$(docker compose ps -q | head -n 1)
+            got=$(docker inspect "$container" --format '{{.Image}}')
+            if [ "$want" != "$got" ]; then
+              echo "Контейнер работает на другом образе. Образы в compose на сервере:"
+              docker compose config --images
+              exit 1
+            fi
 
-            # 5. Показываем, что реально запущено (для диагностики в логах)
+            # и отвечать: первый старт выгружает дороги из OSM несколько минут
+            for i in $(seq 1 90); do
+              if curl -fsS -m 5 http://127.0.0.1:8080/health >/dev/null; then
+                echo "Выкатка прошла: $got"
+                docker image prune -f
+                exit 0
+              fi
+              sleep 10
+            done
+            echo "Сервис не ответил за 15 минут"
             docker compose ps
-            docker image inspect placdevwork/hacktontemplate:latest --format '{{.Id}} {{.RepoDigests}}'
+            docker compose logs --tail 80
+            exit 1
