@@ -4,7 +4,6 @@ on:
   push:
     branches: [ "master" ]
 
-# выкатки идут по очереди: старый прогон не перетрёт новый
 concurrency:
   group: deploy-master
   cancel-in-progress: false
@@ -21,19 +20,31 @@ jobs:
 
     steps:
       - uses: actions/checkout@v3
-      - name: Build image
-        run: |
-          cd ${{ env.DIR_WEBAPP }}
-          docker build . --pull --file Dockerfile --tag ${{ env.IMAGE_DOCKERHUB }}:latest
-      - name: Login no Docker Hub
-        uses: docker/login-action@v2.1.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
         with:
           username: placdevwork
           password: IN5779191s
-      - name: Tag and Push Docker Hub
-        run: |
-          docker tag ${{ env.IMAGE_DOCKERHUB }}:latest ${{ env.IMAGE_DOCKERHUB }}:$GITHUB_RUN_NUMBER
-          docker push --all-tags ${{ env.IMAGE_DOCKERHUB }}
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ env.DIR_WEBAPP }}
+          file: ./Dockerfile
+          push: true
+          pull: true
+          # сбрасываем кеш только для стадий frontend и builder,
+          # кеш npm ci / go mod download сохраняется
+          no-cache-filters: frontend,builder
+          tags: |
+            ${{ env.IMAGE_DOCKERHUB }}:latest
+            ${{ env.IMAGE_DOCKERHUB }}:${{ github.run_number }}
+          provenance: false
+
       - name: Deploy over SSH
         uses: appleboy/ssh-action@v1.0.3
         with:
@@ -47,24 +58,44 @@ jobs:
             cd /opt/hacktontemplate
             IMAGE=${{ env.IMAGE_DOCKERHUB }}:latest
 
+            echo "=== compose images (до pull) ==="
+            docker compose config --images
+
+            # 1. Удаляем локальный latest, чтобы pull гарантированно скачал свежий
+            docker image rm -f "$IMAGE" || true
+
+            # 2. Скачиваем и принудительно пересоздаём
             docker compose pull
             docker compose up -d --force-recreate --remove-orphans
 
-            # контейнер обязан работать на только что скачанном образе
+            # 3. Контейнер обязан работать на только что скачанном образе
             want=$(docker image inspect "$IMAGE" --format '{{.Id}}')
+            want_digest=$(docker image inspect "$IMAGE" --format '{{index .RepoDigests 0}}')
             container=$(docker compose ps -q | head -n 1)
-            got=$(docker inspect "$container" --format '{{.Image}}')
-            if [ "$want" != "$got" ]; then
-              echo "Контейнер работает на другом образе. Образы в compose на сервере:"
-              docker compose config --images
+            if [ -z "$container" ]; then
+              echo "Нет запущенных контейнеров в compose"
+              docker compose ps -a
+              docker compose logs --tail 80
               exit 1
             fi
+            got=$(docker inspect "$container" --format '{{.Image}}')
+            if [ "$want" != "$got" ]; then
+              echo "Контейнер работает на другом образе."
+              echo "  want: $want ($want_digest)"
+              echo "  got:  $got"
+              echo "Образы в compose на сервере:"
+              docker compose config --images
+              docker compose ps -a
+              exit 1
+            fi
+            echo "Контейнер запущен на образе: $got ($want_digest)"
 
-            # и отвечать: первый старт выгружает дороги из OSM несколько минут
+            # 4. Ждём, пока сервис ответит (первый старт выгружает OSM несколько минут)
             for i in $(seq 1 90); do
               if curl -fsS -m 5 http://127.0.0.1:8080/health >/dev/null; then
                 echo "Выкатка прошла: $got"
-                docker image prune -f
+                # чистим только образы, которые не используются и старше 24ч
+                docker image prune -af --filter "until=24h" || true
                 exit 0
               fi
               sleep 10
