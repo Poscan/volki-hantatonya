@@ -410,3 +410,25 @@
 .simulation-journal__event.is-detour { --event-color: #f08c00; }
 .simulation-journal__event.is-return { --event-color: #147aee; }
 .simulation-journal__event.is-skipped { --event-color: #868e96; }
+
+.simulation-trip-stats__incidents {
+	display: grid;
+	gap: 2px;
+	margin: 8px 0 0;
+	padding: 6px 0 0;
+	border-top: 1px solid var(--line);
+	list-style: none;
+	font-size: .8rem;
+}
+
+.simulation-trip-stats__incidents li {
+	display: flex;
+	justify-content: space-between;
+	gap: 8px;
+	overflow-wrap: anywhere;
+}
+
+.simulation-trip-stats__incidents li > span:last-child {
+	color: var(--muted);
+	text-align: right;
+}
