@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	DemoThresholdM    = 65
+	DemoThresholdM    = 100
 	SampleInterval    = 5 * time.Second
 	MaxSampleGap      = 3 * SampleInterval
 	stopRadiusM       = 45

@@ -144,9 +144,9 @@ func TestMatchDoesNotChangeDetectorInput(t *testing.T) {
 		rawDeviations     int
 		snappedDeviations int
 	}{
-		{"above-threshold GPS bias removed", 61.2508, 61.25, 1, 0},
-		{"parallel-road deviation retained", 61.2508, 61.2508, 1, 1},
-		{"wrong road could mask genuine deviation", 61.2508, 61.25, 1, 0},
+		{"above-threshold GPS bias removed", 61.2512, 61.25, 1, 0},
+		{"parallel-road deviation retained", 61.2512, 61.2512, 1, 1},
+		{"wrong road could mask genuine deviation", 61.2512, 61.25, 1, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := samplesAt(100, 105, 110, 115, 120, 125, 130, 135, 140)

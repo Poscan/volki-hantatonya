@@ -1,4 +1,4 @@
-function attachTripDemo(map, liveLayers, setFleetClock) {
+function attachTripDemo(map, liveLayers, setFleetClock, showFleetTab) {
 	'use strict';
 
 	const byID = (id) => document.getElementById('trip-' + id);
@@ -98,6 +98,7 @@ function attachTripDemo(map, liveLayers, setFleetClock) {
 		const percent = Math.round(report.visited / report.stops.length * 100);
 		node('p', 'Остановки ' + report.visited + '/' + report.stops.length + ' (' + percent + '%) · сходы ' + report.deviations.length, box);
 		if (trip.status) node('p', 'По плану ' + clock(trip.plannedAt) + ' · GPS-точек ' + trip.telemetry.length + ' · допуск ' + report.thresholdM + ' м', box);
+		else node('p', 'Допуск от маршрута · ' + report.thresholdM + ' м', box);
 		if (report.signalWait) {
 			const { matched, plannedSeconds, actualSeconds } = report.signalWait;
 			const line = matched
@@ -233,7 +234,7 @@ function attachTripDemo(map, liveLayers, setFleetClock) {
 			if (live ? trip !== trips.get(selection.value) : trip !== currentTrip) return;
 			updateMatchControls(live);
 			if (live) drawLive(false, true);
-			else if (panel.open) {
+		else if (!panel.hidden) {
 				stopReplay();
 				drawTrip(trip, false);
 			}
@@ -333,7 +334,7 @@ function attachTripDemo(map, liveLayers, setFleetClock) {
 
 	function drawLive(fit = false, redraw = false) {
 		const selected = trips.get(selection.value);
-		if (!selected || !livePanel.open) return;
+		if (!selected || livePanel.hidden) return;
 		if (redraw) drawTrip(selected, fit);
 		fleetMarkers.addTo(map);
 		for (const trip of trips.values()) {
@@ -411,27 +412,20 @@ function attachTripDemo(map, liveLayers, setFleetClock) {
 		frame = requestAnimationFrame(animate);
 	});
 
-	panel.addEventListener('toggle', () => {
-		if (panel.open) {
-			if (currentTrip) drawTrip(currentTrip);
+	function syncPanel() {
+		stopReplay();
+		setFleetClock(livePanel.hidden ? undefined : fleetAt);
+		if (!livePanel.hidden && selection.value) {
+			drawLive(false, true);
+			fitBounds(fleetBounds);
+		} else if (!panel.hidden && currentTrip) {
+			drawTrip(currentTrip);
 		} else {
-			stopReplay();
-			if (!livePanel.open || !selection.value) resetMap();
-		}
-	});
-	livePanel.addEventListener('toggle', () => {
-		setFleetClock(livePanel.open ? fleetAt : undefined);
-		if (livePanel.open) {
-			if (selection.value) {
-				drawLive(false, true);
-				fitBounds(fleetBounds);
-			} else {
-				resetMap();
-			}
-		} else if (!panel.open || !currentTrip) {
 			resetMap();
 		}
-	});
+		if (history.hidden) historyLoad?.abort();
+		else refreshHistory();
+	}
 	selection.addEventListener('change', () => selectLiveTrip());
 	byID('live-fit').addEventListener('click', () => fitBounds(fleetBounds));
 
@@ -484,7 +478,7 @@ function attachTripDemo(map, liveLayers, setFleetClock) {
 		traffic: ['Множитель скорости (0,5)', 0.1, 0.99],
 		gps_noise: ['Максимальное смещение, м (20)', 1, 1000],
 		gps_spike: ['Смещение точки, м (400)', 1, 1000],
-		deviation: ['Удаление, которое нужно превысить, м (90)', 1, 1000],
+		deviation: ['Удаление, которое нужно превысить, м (125)', 1, 1000],
 	};
 
 	function numberEvents() {
@@ -648,7 +642,7 @@ function attachTripDemo(map, liveLayers, setFleetClock) {
 		byID('live-report').replaceChildren();
 		byID('live-result').hidden = true;
 		byID('live-export').hidden = true;
-		resetMap();
+		if (!livePanel.hidden) resetMap();
 	}
 
 	async function startFleet(options, params, useTrafficSignals = false) {
@@ -678,14 +672,14 @@ function attachTripDemo(map, liveLayers, setFleetClock) {
 				const frame = JSON.parse(data);
 				if (useTrafficSignals) {
 					fleetAt = frame.completedAt ?? frame.at;
-					if (livePanel.open) setFleetClock(fleetAt);
+					if (!livePanel.hidden) setFleetClock(fleetAt);
 				}
 				showFleetFrame(frame);
 				if (frame.done) {
 					completedAt = frame.completedAt;
 					liveStatus.textContent = 'Прогон завершён · ' + localDateTime.format(new Date(completedAt)) + ' (Сургут, время симуляции)';
 					byID('live-export').hidden = false;
-					if (history.open) refreshHistory();
+					if (!history.hidden) refreshHistory();
 					return;
 				}
 			}
@@ -737,7 +731,7 @@ function attachTripDemo(map, liveLayers, setFleetClock) {
 		}
 		byID('live-result').hidden = false;
 		drawLive(false, selectedChanged);
-		if (frame.plans && livePanel.open) fitBounds(fleetBounds);
+		if (frame.plans && !livePanel.hidden) fitBounds(fleetBounds);
 	}
 
 	async function refreshHistory() {
@@ -757,9 +751,6 @@ function attachTripDemo(map, liveLayers, setFleetClock) {
 			historyStatus.textContent = 'Не удалось загрузить историю.';
 		}
 	}
-	history.addEventListener('toggle', () => {
-		if (history.open) refreshHistory();
-	});
 	historyOpen.addEventListener('click', async () => {
 		if (stream || historyLoad || !historyRun.value) return;
 		const controller = new AbortController();
@@ -781,6 +772,7 @@ function attachTripDemo(map, liveLayers, setFleetClock) {
 			liveStatus.textContent = 'Прогон завершён · ' + localDateTime.format(new Date(completedAt)) + ' (Сургут, время симуляции)';
 			byID('live-export').hidden = false;
 			historyStatus.textContent = '';
+			showFleetTab();
 		} catch {
 			historyStatus.textContent = controller.signal.aborted ? '' : 'Не удалось открыть прогон.';
 		} finally {
@@ -824,7 +816,7 @@ function attachTripDemo(map, liveLayers, setFleetClock) {
 			currentTrip = trip;
 			updateMatchControls(false);
 			showReport(trip, byID('report'));
-			if (panel.open) drawTrip(trip);
+			if (!panel.hidden) drawTrip(trip);
 			const download = byID('export');
 			download.href = url;
 			download.download = trip.id + '.json';
@@ -836,7 +828,7 @@ function attachTripDemo(map, liveLayers, setFleetClock) {
 		}
 	});
 
-	return function setRoutes(routes) {
+	function setRoutes(routes) {
 		const select = byID('route');
 		const options = routes.map((route) => new Option('№ ' + route.number + ' · ' + route.name, route.id));
 		select.replaceChildren(...options);
@@ -844,7 +836,9 @@ function attachTripDemo(map, liveLayers, setFleetClock) {
 		byID('run').disabled = !routes.length;
 		byID('live-run').disabled = !routes.length;
 		byID('live-quick').disabled = !routes.length;
-	};
+	}
+
+	return { setRoutes, syncPanel };
 }
 
 async function* readFleetEventsStream(body) {

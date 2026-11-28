@@ -33,14 +33,51 @@
 	const busLayer = L.layerGroup().addTo(map);
 	const trafficSignalLayer = L.layerGroup().addTo(map);
 	const trafficSignalMarkers = [];
-	const setTripRoutes = attachTripDemo(map, [routeLayer, stopLayer, busLayer], (at) => {
+	const tripDemo = attachTripDemo(map, [routeLayer, stopLayer, busLayer], (at) => {
 		fleetSecond = at ? Math.floor(Date.parse(at) / 1000) : null;
 		updateTrafficSignals();
-	});
+	}, () => selectTab(el('tab-fleet'), true));
 
 	// ---------- UI ----------
 	const el = (id) => document.getElementById(id);
 	const statusBox = el('status');
+	const panel = el('panel');
+	const panelToggle = el('panel-toggle');
+	const tabList = el('panel-tabs');
+	const tabs = Array.from(tabList.querySelectorAll('[role="tab"]'));
+
+	function selectTab(selected, focus = false) {
+		if (selected.getAttribute('aria-selected') !== 'true') {
+			for (const tab of tabs) {
+				const active = tab === selected;
+				tab.setAttribute('aria-selected', String(active));
+				tab.tabIndex = active ? 0 : -1;
+				el(tab.getAttribute('aria-controls')).hidden = !active;
+			}
+			el('panel-body').scrollTop = 0;
+			tripDemo.syncPanel();
+		}
+		if (focus) selected.focus();
+	}
+
+	tabList.addEventListener('click', (event) => {
+		const tab = event.target.closest('[role="tab"]');
+		if (tab) selectTab(tab, true);
+	});
+
+	tabList.addEventListener('keydown', (event) => {
+		const index = tabs.indexOf(event.target);
+		if (index === -1) return;
+		const next = {
+			ArrowLeft: (index + tabs.length - 1) % tabs.length,
+			ArrowRight: (index + 1) % tabs.length,
+			Home: 0,
+			End: tabs.length - 1,
+		}[event.key];
+		if (next === undefined) return;
+		event.preventDefault();
+		selectTab(tabs[next], true);
+	});
 
 	function setStatus(kind, text) {
 		statusBox.classList.toggle('is-live', kind === 'live');
@@ -48,10 +85,10 @@
 		statusBox.querySelector('.status__text').textContent = text;
 	}
 
-	el('panel-toggle').addEventListener('click', () => {
-		const panel = el('panel');
+	panelToggle.addEventListener('click', () => {
 		const collapsed = panel.classList.toggle('is-collapsed');
-		el('panel-toggle').setAttribute('aria-expanded', String(!collapsed));
+		panelToggle.setAttribute('aria-expanded', String(!collapsed));
+		panelToggle.setAttribute('aria-label', collapsed ? 'Развернуть панель' : 'Свернуть панель');
 	});
 
 	el('fit-all').addEventListener('click', () => {
@@ -202,7 +239,7 @@
 				? '<br>Дополнительные маршруты: <a href="https://bus.admsurgut.ru/">Транспортный портал Сургута</a>'
 				: '');
 
-		setTripRoutes(routesResp.routes || []);
+		tripDemo.setRoutes(routesResp.routes || []);
 		fitRoutes([...state.routes.values()]);
 		updateStopsVisibility();
 	}

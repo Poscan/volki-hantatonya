@@ -45,22 +45,27 @@ func TestShortGPSGapInterpolation(t *testing.T) {
 	origin := geo.Point{Lat: 61.25, Lon: 73.35}
 	path := geo.NewPolyline([]geo.Point{shift(origin, -200, 0), shift(origin, 200, 0)})
 	start := time.Unix(0, 0)
-	off := shift(origin, 0, 100)
+	off := shift(origin, 0, 105)
+	within := shift(origin, 0, 95)
 	rules := DefaultRules()
+	if rules.ThresholdM != 100 {
+		t.Fatalf("default route tolerance = %g m, want 100 m", rules.ThresholdM)
+	}
 	for _, tc := range []struct {
 		name       string
 		gap        time.Duration
-		end        geo.Point
+		from, to   geo.Point
 		deviations int
 		gaps       int
 	}{
-		{"same side at maximum gap", MaxSampleGap, off, 1, 0},
-		{"opposite side crosses route", 10 * time.Second, shift(origin, 0, -100), 0, 0},
-		{"past maximum gap", MaxSampleGap + time.Nanosecond, off, 0, 1},
-		{"below minimum duration", 10*time.Second - time.Nanosecond, off, 0, 0},
+		{"same side at maximum gap", MaxSampleGap, off, off, 1, 0},
+		{"inside default tolerance", MaxSampleGap, within, within, 0, 0},
+		{"opposite side crosses route", 10 * time.Second, off, shift(origin, 0, -105), 0, 0},
+		{"past maximum gap", MaxSampleGap + time.Nanosecond, off, off, 0, 1},
+		{"below minimum duration", 10*time.Second - time.Nanosecond, off, off, 0, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			raw := []Sample{{At: start, Position: off}, {At: start.Add(tc.gap), Position: tc.end}}
+			raw := []Sample{{At: start, Position: tc.from}, {At: start.Add(tc.gap), Position: tc.to}}
 			report, err := AnalyzeWithRules(path, nil, nil, raw, rules)
 			if err != nil || len(report.Deviations) != tc.deviations || len(report.Gaps) != tc.gaps {
 				t.Fatalf("report=%+v, err=%v", report, err)
@@ -76,7 +81,7 @@ func TestStreamingExcursionsNextToSignalLoss(t *testing.T) {
 	origin := geo.Point{Lat: 61.25, Lon: 73.35}
 	path := geo.NewPolyline([]geo.Point{origin, shift(origin, 200, 0)})
 	start := time.Unix(0, 0)
-	off := shift(origin, 0, 95)
+	off := shift(origin, 0, 140)
 	rules := DefaultRules()
 	raw := []Sample{
 		{At: start, Position: origin},
@@ -125,9 +130,9 @@ func TestDeviationPlannedSectionAcrossCircuitSeam(t *testing.T) {
 	start := time.Unix(0, 0)
 	raw := []Sample{
 		{At: start, Position: shift(origin, 0, 100)},
-		{At: start.Add(SampleInterval), Position: shift(origin, -100, 40)},
-		{At: start.Add(2 * SampleInterval), Position: shift(origin, -120, -120)},
-		{At: start.Add(3 * SampleInterval), Position: shift(origin, 40, -100)},
+		{At: start.Add(SampleInterval), Position: shift(origin, -140, 40)},
+		{At: start.Add(2 * SampleInterval), Position: shift(origin, -160, -160)},
+		{At: start.Add(3 * SampleInterval), Position: shift(origin, 40, -140)},
 		{At: start.Add(4 * SampleInterval), Position: shift(origin, 100, 0)},
 	}
 	report := Analyze(path, nil, nil, raw, DemoThresholdM)
@@ -163,9 +168,9 @@ func TestDeviationPlannedSectionOnSharedReturnLeg(t *testing.T) {
 	path := geo.NewPolyline([]geo.Point{origin, shift(origin, 300, 0), origin})
 	start := time.Unix(0, 0)
 	raw := []Sample{
-		{At: start, Position: shift(origin, 200, 100), SpeedKMH: 30, Bearing: 180},
-		{At: start.Add(SampleInterval), Position: shift(origin, 150, 100), SpeedKMH: 30, Bearing: 180},
-		{At: start.Add(2 * SampleInterval), Position: shift(origin, 100, 100), SpeedKMH: 30, Bearing: 180},
+		{At: start, Position: shift(origin, 200, 130), SpeedKMH: 30, Bearing: 180},
+		{At: start.Add(SampleInterval), Position: shift(origin, 150, 130), SpeedKMH: 30, Bearing: 180},
+		{At: start.Add(2 * SampleInterval), Position: shift(origin, 100, 130), SpeedKMH: 30, Bearing: 180},
 	}
 	report := Analyze(path, nil, nil, raw, DemoThresholdM)
 	if len(report.Deviations) != 1 {
@@ -182,7 +187,7 @@ func TestZeroDurationStillRequiresTwoDistinctOffRouteObservations(t *testing.T) 
 	origin := geo.Point{Lat: 61.25, Lon: 73.35}
 	path := geo.NewPolyline([]geo.Point{origin, shift(origin, 200, 0)})
 	start := time.Unix(0, 0)
-	off := shift(origin, 0, 95)
+	off := shift(origin, 0, 105)
 	rules := DefaultRules()
 	rules.MinDeviationSeconds = 0
 	for _, tc := range []struct {

@@ -16,17 +16,53 @@
 				<h1>Автобусы Сургута</h1>
 				<p class="panel__sub">Симулятор движения и контроль рейсов</p>
 			</div>
-			<button id="panel-toggle" class="icon-btn" type="button" aria-label="Свернуть панель" aria-expanded="true">‹</button>
+			<button id="panel-toggle" class="icon-btn" type="button" aria-label="Свернуть панель" aria-expanded="true" aria-controls="panel-tabs panel-body">‹</button>
 		</header>
 
-		<div class="panel__body">
+		<div id="panel-tabs" class="panel__tabs" role="tablist" aria-label="Разделы панели">
+			<button type="button" id="tab-map" role="tab" aria-controls="panel-map" aria-selected="true">Карта</button>
+			<button type="button" id="tab-fleet" role="tab" aria-controls="trip-live" aria-selected="false" tabindex="-1">Прогон</button>
+			<button type="button" id="tab-trip" role="tab" aria-controls="trip" aria-selected="false" tabindex="-1">Один рейс</button>
+			<button type="button" id="tab-history" role="tab" aria-controls="trip-live-history" aria-selected="false" tabindex="-1">История</button>
+		</div>
+
+		<div id="panel-body" class="panel__body">
 			<div class="status" id="status">
 				<span class="status__dot"></span>
 				<span class="status__text">Подключение…</span>
 			</div>
 
-			<details id="trip-live" class="trip" name="assessment">
-				<summary>Потоковая проверка рейсов</summary>
+			<section id="panel-map" role="tabpanel" aria-labelledby="tab-map" tabindex="0">
+				<dl class="stats">
+					<div><dt>Автобусов</dt><dd id="stat-buses">—</dd></div>
+					<div><dt>В движении</dt><dd id="stat-moving">—</dd></div>
+					<div><dt>Ср. скорость</dt><dd id="stat-speed">—</dd></div>
+					<div id="stat-gps-panel" class="stats__wide" hidden><dt>GPS недоступен</dt><dd id="stat-gps">0</dd></div>
+				</dl>
+
+				<label class="toggle">
+					<input id="toggle-stops" type="checkbox" checked>
+					<span>Остановки (крупный масштаб)</span>
+				</label>
+
+				<label class="toggle">
+					<input id="toggle-traffic-signals" type="checkbox" checked>
+					<span>Светофоры · симуляция фаз <span id="traffic-signal-status" class="toggle__status" role="status"></span></span>
+				</label>
+
+				<p class="traffic-signal-hint">Приблизьте карту или наведите на точку, чтобы увидеть таймер.</p>
+
+				<div class="section-title">
+					<span>Маршруты</span>
+					<button id="fit-all" class="link-btn" type="button">Показать все</button>
+				</div>
+				<ul id="routes" class="routes"></ul>
+
+				<footer class="panel__footer" id="network"></footer>
+			</section>
+
+			<section id="trip-live" class="trip" role="tabpanel" aria-labelledby="tab-fleet" tabindex="0" hidden>
+				<h2 class="panel__heading">Потоковая проверка рейсов</h2>
 				<button id="trip-live-quick" class="trip__run trip__quick" type="button" disabled>Быстрый прогон · 3 рейса</button>
 				<details id="trip-live-config" class="trip__config" open>
 					<summary>Параметры прогона</summary>
@@ -79,7 +115,7 @@
 							<legend>Правила зачёта</legend>
 							<p>Пустое поле сохраняет допуск по умолчанию, указанный в скобках.</p>
 							<div class="trip__fields">
-								<label>Отклонение от маршрута, м (65)
+								<label>Отклонение от маршрута, м (100)
 									<input name="thresholdM" type="number" min="0" step="any">
 								</label>
 								<label>Длительность схода, с (10)
@@ -139,12 +175,6 @@
 				</details>
 				<p id="trip-live-status" role="status"></p>
 				<button id="trip-live-cancel" class="link-btn" type="button" hidden>Остановить прогон</button>
-				<details id="trip-live-history" class="trip__config">
-					<summary>Завершённые прогоны</summary>
-					<label>Прогон <select id="trip-live-history-run" disabled></select></label>
-					<button id="trip-live-history-open" class="link-btn" type="button" disabled>Открыть прогон</button>
-					<p id="trip-live-history-status" role="status"></p>
-				</details>
 				<div id="trip-live-result" hidden>
 					<p id="trip-live-id"></p>
 					<progress id="trip-live-bar" aria-label="Завершённые рейсы"></progress>
@@ -168,10 +198,10 @@
 					<p id="trip-live-match-status" role="status" hidden></p>
 					<div id="trip-live-report"></div>
 				</div>
-			</details>
+			</section>
 
-			<details id="trip" class="trip" name="assessment">
-				<summary>Проверка одного рейса</summary>
+			<section id="trip" class="trip" role="tabpanel" aria-labelledby="tab-trip" tabindex="0" hidden>
+				<h2 class="panel__heading">Проверка одного рейса</h2>
 				<form id="trip-form">
 					<label>Маршрут <select id="trip-route" required></select></label>
 					<label>Сценарий
@@ -180,7 +210,7 @@
 							<option value="normal">По расписанию</option>
 						</select>
 					</label>
-					<label>Допуск от маршрута, м <input id="trip-threshold" type="number" min="25" max="250" value="65" required></label>
+					<label>Допуск от маршрута, м <input id="trip-threshold" type="number" min="25" max="250" value="100" required></label>
 					<button id="trip-run" class="trip__run" type="submit" disabled>Проверить рейс</button>
 				</form>
 				<p id="trip-status" role="status" class="trip__status" hidden></p>
@@ -201,34 +231,16 @@
 					<p id="trip-match-status" role="status" hidden></p>
 					<div id="trip-report"></div>
 				</div>
-			</details>
+			</section>
 
-			<dl class="stats">
-				<div><dt>Автобусов</dt><dd id="stat-buses">—</dd></div>
-				<div><dt>В движении</dt><dd id="stat-moving">—</dd></div>
-				<div><dt>Ср. скорость</dt><dd id="stat-speed">—</dd></div>
-				<div id="stat-gps-panel" class="stats__wide" hidden><dt>GPS недоступен</dt><dd id="stat-gps">0</dd></div>
-			</dl>
-
-			<div class="section-title">
-				<span>Маршруты</span>
-				<button id="fit-all" class="link-btn" type="button">Показать все</button>
-			</div>
-			<ul id="routes" class="routes"></ul>
-
-			<label class="toggle">
-				<input id="toggle-stops" type="checkbox" checked>
-				<span>Остановки (крупный масштаб)</span>
-			</label>
-
-			<label class="toggle">
-				<input id="toggle-traffic-signals" type="checkbox" checked>
-				<span>Светофоры · симуляция фаз <span id="traffic-signal-status" class="toggle__status" role="status"></span></span>
-			</label>
-
-			<p class="traffic-signal-hint">Приблизьте карту или наведите на точку, чтобы увидеть таймер.</p>
-
-			<footer class="panel__footer" id="network"></footer>
+			<section id="trip-live-history" class="trip" role="tabpanel" aria-labelledby="tab-history" tabindex="0" hidden>
+				<h2 class="panel__heading">Завершённые прогоны</h2>
+				<div class="trip__history">
+					<label>Прогон <select id="trip-live-history-run" disabled></select></label>
+					<button id="trip-live-history-open" class="trip__run" type="button" disabled>Открыть прогон</button>
+					<p id="trip-live-history-status" role="status"></p>
+				</div>
+			</section>
 		</div>
 	</aside>
 
