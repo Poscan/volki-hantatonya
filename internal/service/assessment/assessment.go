@@ -2,6 +2,7 @@
 package assessment
 
 import (
+	"fmt"
 	"math"
 	"time"
 
@@ -9,13 +10,11 @@ import (
 )
 
 const (
+	DemoThresholdM    = 65
 	SampleInterval    = 5 * time.Second
 	MaxSampleGap      = 3 * SampleInterval
-	minDeviation      = 2 * SampleInterval
 	stopRadiusM       = 45
 	stationaryRadiusM = 5
-	earlySeconds      = 30
-	lateSeconds       = 60
 )
 
 type Sample struct {
@@ -46,99 +45,121 @@ type Deviation struct {
 	Street          string  `json:"street,omitempty"`
 }
 
-type Report struct {
-	Passed       bool         `json:"passed"`
-	Stops        []StopResult `json:"stops"`
-	Visited      int          `json:"visited"`
-	Deviations   []Deviation  `json:"deviations"`
-	ThresholdM   float64      `json:"thresholdM"`
-	EarlySeconds int          `json:"earlySeconds"`
-	LateSeconds  int          `json:"lateSeconds"`
+// Rules controls the final trip verdict. Time limits are whole seconds.
+type Rules struct {
+	ThresholdM          float64
+	MinDeviationSeconds int
+	EarlySeconds        int
+	LateSeconds         int
+	MinStopFraction     float64
 }
 
-func Analyze(path geo.Polyline, streets []string, checkpoints []Checkpoint, samples []Sample, threshold float64) Report {
-	tracker := newDeviationTracker(path, streets, threshold)
-	for _, sample := range samples {
-		tracker.add(sample)
+func DefaultRules() Rules {
+	return Rules{
+		ThresholdM: DemoThresholdM, MinDeviationSeconds: 10,
+		EarlySeconds: 30, LateSeconds: 60, MinStopFraction: 1,
 	}
-	return buildReport(checkpoints, samples, tracker.deviations(), threshold, true)
 }
 
-type deviationTracker struct {
-	path      geo.Polyline
-	streets   []string
-	threshold float64
-	completed []Deviation
-	active    Deviation
-	start     time.Time
-	previous  time.Time
-	nextIndex int
-}
-
-func newDeviationTracker(path geo.Polyline, streets []string, threshold float64) deviationTracker {
-	return deviationTracker{path: path, streets: streets, threshold: threshold, active: Deviation{StartIndex: -1}}
-}
-
-func (t *deviationTracker) finish() {
-	if t.active.StartIndex >= 0 && t.active.DurationSeconds >= int(minDeviation.Seconds()) {
-		t.completed = append(t.completed, t.active)
+func (r Rules) Validate() error {
+	if math.IsNaN(r.ThresholdM) || math.IsInf(r.ThresholdM, 0) || r.ThresholdM < 0 {
+		return fmt.Errorf("threshold must be finite and nonnegative")
 	}
-	t.active = Deviation{StartIndex: -1}
-}
-
-func (t *deviationTracker) add(sample Sample) {
-	i := t.nextIndex
-	t.nextIndex++
-	if i > 0 && sample.At.Sub(t.previous) > MaxSampleGap {
-		t.finish()
-	}
-	t.previous = sample.At
-	distance, segment := nearest(t.path.Points, sample.Position)
-	if distance <= t.threshold {
-		t.finish()
-		return
-	}
-	if t.active.StartIndex < 0 {
-		t.active.StartIndex = i
-		t.start = sample.At
-	}
-	t.active.EndIndex = i
-	t.active.DurationSeconds = int(sample.At.Sub(t.start).Seconds())
-	if distance > t.active.MaxDistanceM {
-		t.active.MaxDistanceM = distance
-		if segment < len(t.streets) {
-			t.active.Street = t.streets[segment]
+	const maxSeconds = math.MaxInt64 / int64(time.Second)
+	for _, limit := range []struct {
+		name    string
+		seconds int
+	}{
+		{"minimum deviation duration", r.MinDeviationSeconds},
+		{"early tolerance", r.EarlySeconds},
+		{"late tolerance", r.LateSeconds},
+	} {
+		if limit.seconds < 0 || int64(limit.seconds) > maxSeconds {
+			return fmt.Errorf("%s must be between 0 and %d seconds", limit.name, maxSeconds)
 		}
 	}
-}
-
-func (t *deviationTracker) deviations() []Deviation {
-	result := append([]Deviation{}, t.completed...)
-	if t.active.StartIndex >= 0 && t.active.DurationSeconds >= int(minDeviation.Seconds()) {
-		result = append(result, t.active)
+	if math.IsNaN(r.MinStopFraction) || r.MinStopFraction < 0 || r.MinStopFraction > 1 {
+		return fmt.Errorf("minimum stop fraction must be between 0 and 1")
 	}
-	return result
+	return nil
 }
 
-func buildReport(checkpoints []Checkpoint, samples []Sample, deviations []Deviation, threshold float64, finished bool) Report {
+// Gap records a break in the GPS signal. Its indices are the raw observations
+// immediately before and after the gap.
+type Gap struct {
+	BeforeIndex int       `json:"beforeIndex"`
+	AfterIndex  int       `json:"afterIndex"`
+	From        time.Time `json:"from"`
+	To          time.Time `json:"to"`
+}
+
+type Report struct {
+	Passed              bool         `json:"passed"`
+	Stops               []StopResult `json:"stops"`
+	Visited             int          `json:"visited"`
+	Deviations          []Deviation  `json:"deviations"`
+	Gaps                []Gap        `json:"gaps"`
+	ThresholdM          float64      `json:"thresholdM"`
+	MinDeviationSeconds int          `json:"minDeviationSeconds"`
+	EarlySeconds        int          `json:"earlySeconds"`
+	LateSeconds         int          `json:"lateSeconds"`
+	MinStopFraction     float64      `json:"minStopFraction"`
+}
+
+// Analyze preserves the single-trip entry point with the default rules and a
+// caller-supplied threshold. Invalid thresholds fall back to the default.
+func Analyze(path geo.Polyline, streets []string, checkpoints []Checkpoint, samples []Sample, threshold float64) Report {
+	rules := DefaultRules()
+	if threshold >= 0 && !math.IsInf(threshold, 0) {
+		rules.ThresholdM = threshold
+	}
+	return analyze(path, streets, checkpoints, samples, rules)
+}
+
+func AnalyzeWithRules(path geo.Polyline, streets []string, checkpoints []Checkpoint, samples []Sample, rules Rules) (Report, error) {
+	if err := rules.Validate(); err != nil {
+		return Report{}, err
+	}
+	return analyze(path, streets, checkpoints, samples, rules), nil
+}
+
+func analyze(path geo.Polyline, streets []string, checkpoints []Checkpoint, samples []Sample, rules Rules) Report {
+	analyzer := newAnalyzer(path, streets, checkpoints, rules)
+	for _, sample := range samples {
+		analyzer.Add(sample)
+	}
+	return analyzer.Report(true)
+}
+
+func (a *Analyzer) buildReport(finished bool) Report {
 	report := Report{
-		Stops: make([]StopResult, 0, len(checkpoints)), Deviations: deviations,
-		ThresholdM: threshold, EarlySeconds: earlySeconds, LateSeconds: lateSeconds,
+		Stops: make([]StopResult, 0, len(a.checkpoints)), Deviations: append([]Deviation{}, a.deviations...),
+		Gaps:       append([]Gap{}, a.gaps...),
+		ThresholdM: a.rules.ThresholdM, MinDeviationSeconds: a.rules.MinDeviationSeconds,
+		EarlySeconds: a.rules.EarlySeconds, LateSeconds: a.rules.LateSeconds, MinStopFraction: a.rules.MinStopFraction,
 	}
-	report.Passed = finished && len(samples) > 0 && len(checkpoints) > 0 && len(report.Deviations) == 0
+	if a.confirmedDeviation() {
+		report.Deviations = append(report.Deviations, a.active)
+	}
+	report.Passed = finished && len(a.path.Points) > 0 && len(a.observed) > 0 &&
+		len(a.checkpoints) > 0 && len(report.Deviations) == 0
+	early := time.Duration(a.rules.EarlySeconds) * time.Second
+	late := time.Duration(a.rules.LateSeconds) * time.Second
 	cursor := 0
-	for _, stop := range checkpoints {
+	for _, stop := range a.checkpoints {
 		result := StopResult{Checkpoint: stop, Status: "missed"}
-		index, next := firstArrival(samples, cursor, stop.Position)
+		index, next := firstArrival(a.observed, cursor, stop.Position)
 		if index >= 0 {
 			cursor = next
 			report.Visited++
-			result.Actual = &samples[index].At
-			result.DeltaSeconds = int(result.Actual.Sub(stop.Planned).Seconds())
+			actual := a.observed[index].At
+			result.Actual = &actual
+			delta := actual.Sub(stop.Planned)
+			result.DeltaSeconds = int(delta.Seconds())
 			switch {
-			case result.DeltaSeconds < -earlySeconds:
+			case delta < -early:
 				result.Status = "early"
-			case result.DeltaSeconds > lateSeconds:
+			case delta > late:
 				result.Status = "late"
 			default:
 				result.Status = "on_time"
@@ -146,10 +167,13 @@ func buildReport(checkpoints []Checkpoint, samples []Sample, deviations []Deviat
 		} else if !finished {
 			result.Status = "pending"
 		}
-		if result.Status != "on_time" {
+		if result.Status == "early" || result.Status == "late" {
 			report.Passed = false
 		}
 		report.Stops = append(report.Stops, result)
+	}
+	if len(a.checkpoints) > 0 && float64(report.Visited)/float64(len(a.checkpoints)) < a.rules.MinStopFraction {
+		report.Passed = false
 	}
 	return report
 }
@@ -178,6 +202,9 @@ func firstArrival(samples []Sample, from int, stop geo.Point) (index, next int) 
 
 // nearest projects onto every segment in a local metric plane.
 func nearest(points []geo.Point, position geo.Point) (float64, int) {
+	if len(points) == 1 {
+		return geo.Distance(points[0], position), 0
+	}
 	const metersPerDegree = 111195.08
 	lonScale := metersPerDegree * math.Cos(position.Lat*math.Pi/180)
 	squared, index := math.Inf(1), 0

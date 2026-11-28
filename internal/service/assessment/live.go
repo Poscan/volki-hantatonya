@@ -7,8 +7,6 @@ import (
 	"surgut-transit/pkg/geo"
 )
 
-const DemoThresholdM = 65
-
 type TripPlan struct {
 	ID          string       `json:"id"`
 	VehicleID   string       `json:"vehicleId"`
@@ -42,7 +40,7 @@ type replayTrip struct {
 	plan     TripPlan
 	samples  []Sample
 	labels   []Event
-	tracker  deviationTracker
+	analyzer *Analyzer
 	consumed int
 	final    TripUpdate
 }
@@ -71,7 +69,7 @@ func (d *LiveDemo) Advance(at time.Time) LiveFrame {
 		}
 		first := trip.consumed
 		for trip.consumed < len(trip.samples) && !trip.samples[trip.consumed].At.After(at) {
-			trip.tracker.add(trip.samples[trip.consumed])
+			trip.analyzer.Add(trip.samples[trip.consumed])
 			trip.consumed++
 		}
 		finished := trip.consumed == len(trip.samples)
@@ -84,7 +82,7 @@ func (d *LiveDemo) Advance(at time.Time) LiveFrame {
 			status = "running"
 		}
 		received := trip.samples[:trip.consumed]
-		report := buildReport(trip.plan.Checkpoints, received, trip.tracker.deviations(), DemoThresholdM, finished)
+		report := trip.analyzer.Report(finished)
 		update := TripUpdate{ID: trip.plan.ID, Status: status, Samples: received[first:], Report: report}
 		if finished {
 			update.Status = "completed"

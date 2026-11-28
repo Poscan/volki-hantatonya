@@ -139,11 +139,11 @@ func TestGPSArtifactsAloneDoNotCountAsDeviations(t *testing.T) {
 	a, b := geo.Point{Lat: 61.25, Lon: 73.35}, geo.Point{Lat: 61.26, Lon: 73.35}
 	off := geo.Point{Lat: 61.25, Lon: 73.37}
 	start := time.Date(2026, 1, 1, 8, 0, 0, 0, time.UTC)
-	tracker := newDeviationTracker(geo.NewPolyline([]geo.Point{a, b}), nil, DemoThresholdM)
-	tracker.add(Sample{At: start, Position: a})
-	tracker.add(Sample{At: start.Add(SampleInterval), Position: off})
-	tracker.add(Sample{At: start.Add(5 * SampleInterval), Position: a})
-	if len(tracker.deviations()) != 0 {
+	analyzer := newAnalyzer(geo.NewPolyline([]geo.Point{a, b}), nil, nil, DefaultRules())
+	analyzer.Add(Sample{At: start, Position: a})
+	analyzer.Add(Sample{At: start.Add(SampleInterval), Position: off})
+	analyzer.Add(Sample{At: start.Add(5 * SampleInterval), Position: a})
+	if len(analyzer.Report(true).Deviations) != 0 {
 		t.Fatal("an isolated outlier followed by a GPS gap was recorded as a deviation")
 	}
 }

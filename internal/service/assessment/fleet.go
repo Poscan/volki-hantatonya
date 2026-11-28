@@ -45,7 +45,7 @@ func NewFleetRun(routes []*model.Route, departures []time.Time) *LiveDemo {
 		}
 		run.trips = append(run.trips, replayTrip{
 			plan: plan, samples: samples, labels: labels,
-			tracker: newDeviationTracker(route.Line, route.SegmentStreet, DemoThresholdM),
+			analyzer: newAnalyzer(route.Line, route.SegmentStreet, checkpoints, DefaultRules()),
 		})
 		last := samples[len(samples)-1].At
 		if last.After(run.completedAt) {
