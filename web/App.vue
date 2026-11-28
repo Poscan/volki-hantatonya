@@ -13,7 +13,7 @@ const navigation = [
 	<a class="skip-nav" href="#page-content">К содержанию</a>
 	<header class="app-header">
 		<div class="app-header__inner">
-			<RouterLink class="app-brand" :to="{ name: 'map' }">Ебобусы Сургута</RouterLink>
+			<RouterLink class="app-brand" :to="{ name: 'map' }">Ебобусы 2  Сургута</RouterLink>
 			<nav class="app-nav" aria-label="Разделы приложения">
 				<RouterLink v-for="item in navigation" :key="item.name" :to="{ name: item.name }"
 					:class="{ 'is-active': route.name === item.name }"

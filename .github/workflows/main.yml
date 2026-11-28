@@ -41,6 +41,19 @@ jobs:
           script: |
             set -e
             cd /opt/hacktontemplate
+
+            # 1. Явно удаляем локальный образ, чтобы pull гарантированно скачал свежий
+            docker image rm -f placdevwork/hacktontemplate:latest || true
+
+            # 2. Скачиваем свежий образ
             docker compose pull
-            docker compose up -d --remove-orphans
+
+            # 3. Принудительно пересоздаём контейнер (без кеша/без «up-to-date»)
+            docker compose up -d --force-recreate --remove-orphans
+
+            # 4. Чистим старые слои
             docker image prune -f
+
+            # 5. Показываем, что реально запущено (для диагностики в логах)
+            docker compose ps
+            docker image inspect placdevwork/hacktontemplate:latest --format '{{.Id}} {{.RepoDigests}}'
