@@ -157,7 +157,7 @@ func TestScenarioControlledDetour(t *testing.T) {
 	detected := []TripEvent{{TripID: trip.ID, Event: Event{
 		Kind: EventDeviation, From: trip.Telemetry[d.StartIndex].At, To: trip.Telemetry[d.EndIndex].At,
 	}}}
-	comparison := compareDeviations(detected, trip.Injected)
+	comparison := CompareEvents(detected, trip.Injected)
 	if d.MaxDistanceM <= 100 || len(comparison.Matches) != 1 ||
 		len(comparison.Missed) != 0 || len(comparison.FalsePositives) != 0 {
 		t.Fatalf("detected: %+v, comparison: %+v", d, comparison)

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"surgut-transit/internal/service/routes"
 	"surgut-transit/pkg/geo"
 )
 
@@ -127,6 +128,30 @@ func TestGPSArtifactsAreNegativeControls(t *testing.T) {
 			if len(report.Deviations) != 0 || len(result.Matches) != 0 || len(result.Missed) != 0 ||
 				len(result.FalsePositives) != 0 {
 				t.Fatalf("GPS artifact counted as a deviation: %+v, %+v", report.Deviations, result)
+			}
+		})
+	}
+}
+
+func TestPresetIncidentsOnImportedRoutes(t *testing.T) {
+	t.Parallel()
+	catalog, err := routes.LoadGeoJSON("../../../configs/routes/surgut-additional-bus-routes.geojson", nil, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(catalog) != 34 {
+		t.Fatalf("got %d imported routes", len(catalog))
+	}
+	start := time.Date(2026, 1, 1, 8, 0, 0, 0, time.UTC)
+	for _, route := range catalog {
+		t.Run(route.Number, func(t *testing.T) {
+			checkpoints, samples, labels := generateTrip(route, Incidents, start)
+			report := Analyze(route.Line, route.SegmentStreet, checkpoints, samples, DemoThresholdM)
+			comparison := CompareTrip(route.ID, report, samples, labels)
+			if len(report.Deviations) != 2 || len(comparison.Matches) != len(checkpoints)+2 ||
+				len(comparison.Missed) != 0 || len(comparison.FalsePositives) != 0 {
+				t.Fatalf("route %s: %d deviations, %d matched, %d missed, %d false positives",
+					route.Number, len(report.Deviations), len(comparison.Matches), len(comparison.Missed), len(comparison.FalsePositives))
 			}
 		})
 	}

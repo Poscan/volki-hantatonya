@@ -124,12 +124,15 @@ func inject(samples []Sample, path geo.Polyline) ([]Sample, []Event) {
 		return samples, events
 	}
 
-	// The synthetic excursions leave and rejoin the planned path. Choose a
-	// direction away from the entire planned geometry, including the return leg.
-	for _, percent := range []int{32, 62} {
-		middle := last * percent / 100
-		first, end := middle-3, middle+3
-		center := samples[middle].Position
+	// Keep the preset excursions and GPS artifacts between stops. Their
+	// reference outcome is a late arrival at every stop after the late start.
+	for _, band := range [][3]int{{32, 20, 49}, {62, 50, 74}} {
+		first := movingWindow(samples, last*band[0]/100-3, last*band[1]/100, last*band[2]/100, 7)
+		if first < 0 {
+			continue
+		}
+		end := first + 6
+		center := samples[first+3].Position
 		north, east := 0.0, 0.0
 		best := 0.0
 		for direction := range 8 {
@@ -141,15 +144,45 @@ func inject(samples []Sample, path geo.Polyline) ([]Sample, []Event) {
 			}
 		}
 		for i := first; i <= end; i++ {
-			meters := 260 * math.Sin(math.Pi*float64(i-first+1)/float64(end-first+2))
+			meters := 260 * math.Sin(math.Pi*float64(i-first+1)/8)
 			samples[i].Position = shift(samples[i].Position, north*meters, east*meters)
 		}
 		events = append(events, event(deviationKind, first, end))
 	}
-	outlier, gap := last/8, last*83/100
-	samples[outlier].Position = shift(samples[outlier].Position, 340, 340)
-	events = append(events, event("gps_spike", outlier, outlier), event("gps_gap", gap, gap+2))
-	return append(samples[:gap:gap], samples[gap+3:]...), events
+	outlier := movingWindow(samples, last/8, 1, last/5-1, 1)
+	if outlier >= 0 {
+		samples[outlier].Position = shift(samples[outlier].Position, 340, 340)
+		events = append(events, event(EventGPSSpike, outlier, outlier))
+	}
+	gap := movingWindow(samples, last*83/100, last*75/100, last-1, 3)
+	if gap >= 0 {
+		events = append(events, event(EventGPSGap, gap, gap+2))
+		samples = append(samples[:gap:gap], samples[gap+3:]...)
+	}
+	return samples, events
+}
+
+// movingWindow finds the nearest window of moving observations inside the
+// given part of the timeline, away from low-speed evidence of a stop visit.
+func movingWindow(samples []Sample, target, from, to, size int) int {
+	best, distance := -1, len(samples)
+	continuous := 0
+	for i := from; i <= to; i++ {
+		if samples[i].SpeedKMH <= 3 {
+			continuous = 0
+			continue
+		}
+		continuous++
+		if continuous < size {
+			continue
+		}
+		first := i - size + 1
+		offset := max(first-target, target-first)
+		if offset < distance {
+			best, distance = first, offset
+		}
+	}
+	return best
 }
 
 func shift(p geo.Point, north, east float64) geo.Point {
