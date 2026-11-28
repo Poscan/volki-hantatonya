@@ -58,33 +58,120 @@ func LoadFiles(cfg Config, graph *roadnet.Graph) (*Catalog, map[model.EdgeID]*Pr
 	return catalog, approved, nil
 }
 
+// RoadProfiles resolves the same time profiles for any directed edge in the graph.
+type RoadProfiles struct {
+	config   Config
+	catalog  *Catalog
+	approved map[model.EdgeID]*Profile
+}
+
+func NewRoadProfiles(cfg Config, catalog *Catalog, approved map[model.EdgeID]*Profile) *RoadProfiles {
+	return &RoadProfiles{config: cfg, catalog: catalog, approved: approved}
+}
+
+func (r *RoadProfiles) Active() bool {
+	return r != nil && r.catalog != nil && r.config.Enabled && r.config.Influence > 0
+}
+
+func (r *RoadProfiles) Profile(road model.RoadEdge) *Profile {
+	if r == nil || r.catalog == nil || road.ID.Way == 0 {
+		return nil
+	}
+	if profile := r.approved[road.ID]; profile != nil {
+		return profile
+	}
+	if r.config.SyntheticFallback && arterial(road.Highway) {
+		return r.catalog.Fallback
+	}
+	return nil
+}
+
+func (r *RoadProfiles) newLayer() Layer {
+	layer := Layer{Enabled: r.Active(), Influence: r.config.Influence, Profiles: []*Profile{}, Edges: []LayerEdge{}}
+	if r.catalog == nil {
+		return layer
+	}
+	layer.Kind, layer.ProfileCount = r.catalog.Kind, len(r.catalog.Profiles)
+	bound := map[string]bool{}
+	for _, profile := range r.approved {
+		bound[profile.ID] = true
+	}
+	layer.BoundProfileCount = len(bound)
+	return layer
+}
+
+func (layer *Layer) includeProfiles(profiles map[string]*Profile) {
+	for _, p := range profiles {
+		layer.Profiles = append(layer.Profiles, p)
+	}
+	slices.SortFunc(layer.Profiles, func(a, b *Profile) int { return strings.Compare(a.ID, b.ID) })
+}
+
+// GraphLayer includes eligible roads even when they aren't in a scheduled bus route.
+func (r *RoadProfiles) GraphLayer(graph *roadnet.Graph) Layer {
+	layer := r.newLayer()
+	if !layer.Enabled {
+		return layer
+	}
+	profiles := map[string]*Profile{}
+	type segment struct {
+		way, from, to int64
+		profile       string
+	}
+	seen := map[segment]bool{}
+	for from, outgoing := range graph.Out {
+		for _, edge := range outgoing {
+			road := graph.RoadEdge(roadnet.Step{From: int32(from), Edge: edge})
+			if profile := r.Profile(road); profile != nil {
+				key := segment{road.ID.Way, min(road.ID.From, road.ID.To), max(road.ID.From, road.ID.To), profile.ID}
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+				profiles[profile.ID] = profile
+				layer.Edges = append(layer.Edges, LayerEdge{
+					ID: road.ID, ProfileID: profile.ID, Points: [2]geo.Point{graph.Points[from], graph.Points[edge.To]},
+				})
+			}
+		}
+	}
+	layer.includeProfiles(profiles)
+	return layer
+}
+
+// TravelSeconds integrates free-flow work in small virtual time steps so a long
+// edge can pick up a changing profile before the bus leaves it.
+func (r *RoadProfiles) TravelSeconds(profile *Profile, start time.Time, freeFlow float64) float64 {
+	if !r.Active() || profile == nil || freeFlow <= 0 {
+		return freeFlow
+	}
+	const step = 15.0
+	var elapsed float64
+	for freeFlow > 0 {
+		at := start.Add(time.Duration(elapsed * float64(time.Second)))
+		factor := EffectiveFactor(At(at).Interpolate(profile).Factor, r.config.Influence)
+		span := freeFlow / factor
+		if span <= step {
+			return elapsed + span
+		}
+		elapsed += step
+		freeFlow -= step * factor
+	}
+	return elapsed
+}
+
 func NewNetwork(cfg Config, catalog *Catalog, approved map[model.EdgeID]*Profile, routes []*model.Route) *Network {
-	layer := Layer{Enabled: cfg.Enabled, Influence: cfg.Influence, Profiles: []*Profile{}, Edges: []LayerEdge{}}
-	n := &Network{layer: layer, routes: make(map[string][]*Profile)}
+	source := NewRoadProfiles(cfg, catalog, approved)
+	n := &Network{layer: source.newLayer(), routes: make(map[string][]*Profile)}
 	if catalog == nil {
 		return n
 	}
-	n.layer.Kind, n.layer.ProfileCount = catalog.Kind, len(catalog.Profiles)
-	bound := map[string]bool{}
-	for _, profile := range approved {
-		bound[profile.ID] = true
-	}
-	n.layer.BoundProfileCount = len(bound)
 	profiles := map[string]*Profile{}
 	seen := map[model.EdgeID]bool{}
 	for _, route := range routes {
-		if len(route.SegmentRoads) == 0 {
-			continue
-		}
 		var refs []*Profile
 		for i, road := range route.SegmentRoads {
-			if road.ID.Way == 0 {
-				continue
-			}
-			profile := approved[road.ID]
-			if profile == nil && cfg.SyntheticFallback && arterial(road.Highway) {
-				profile = catalog.Fallback
-			}
+			profile := source.Profile(road)
 			if profile == nil {
 				continue
 			}
@@ -104,10 +191,7 @@ func NewNetwork(cfg Config, catalog *Catalog, approved map[model.EdgeID]*Profile
 			n.routes[route.ID] = refs
 		}
 	}
-	for _, p := range profiles {
-		n.layer.Profiles = append(n.layer.Profiles, p)
-	}
-	slices.SortFunc(n.layer.Profiles, func(a, b *Profile) int { return strings.Compare(a.ID, b.ID) })
+	n.layer.includeProfiles(profiles)
 	return n
 }
 

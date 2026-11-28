@@ -147,3 +147,44 @@
 	.map-workspace__panel { top: 8px; left: 8px; max-height: min(48%, 21rem); }
 	.map-workspace__heading, .map-workspace__controls { padding: 10px 12px; }
 }
+
+.map-workspace__right,
+.map-workspace__bottom {
+	position: absolute;
+	z-index: 1;
+}
+
+.map-workspace__right {
+	top: 12px;
+	right: 56px;
+	width: min(270px, calc(100% - 64px));
+	max-height: calc(100% - 24px);
+}
+
+.map-workspace__bottom {
+	bottom: 22px;
+	left: 50%;
+	width: min(435px, calc(100% - 24px));
+	transform: translateX(-50%);
+}
+
+.map-workspace--wide .map-workspace__bottom {
+	left: calc(50% + 100px);
+}
+
+@media (max-width: 1000px) {
+	.map-workspace__right {
+		top: auto;
+		right: 8px;
+		bottom: 20px;
+	}
+	.map-workspace:has(.map-workspace__bottom) .map-workspace__right {
+		bottom: 105px;
+	}
+}
+
+@media (max-width: 740px) {
+	.map-workspace--wide .map-workspace__bottom {
+		left: 50%;
+	}
+}

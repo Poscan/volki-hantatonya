@@ -1,8 +1,7 @@
 <script setup>
 import L from 'leaflet';
 import MapWorkspace from '../components/MapWorkspace.vue';
-import { createBasemap, createCityMap, observeMapSize } from '../shared/leaflet-map.js';
-import { trafficClock, trafficColor, trafficColors, trafficLevel } from '../shared/road-traffic.js';
+import { createCityMap, observeMapSize } from '../shared/leaflet-map.js';
 import './live-map.css';
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
 
@@ -20,13 +19,6 @@ const activeRoute = ref(null);
 const showStops = ref(true);
 const showSignals = ref(true);
 const signalStatus = ref('');
-const showRoadTraffic = ref(false);
-const showBasemap = ref(false);
-const trafficTime = ref('');
-const roadTraffic = shallowRef(null);
-const roadTrafficStatus = ref('');
-const trafficLines = new Map();
-let trafficLayer, trafficRequest, trafficBucket, basemap;
 const query = ref('');
 const connection = reactive({ state: 'connecting', label: 'Подключение к симуляции…' });
 const stats = reactive({ buses: '—', moving: '—', speed: null, unavailable: 0 });
@@ -56,34 +48,13 @@ watch(showSignals, (visible) => {
 	}
 });
 
-watch(showBasemap, (visible) => {
-	if (!map) return;
-	if (visible) basemap.addTo(map);
-	else basemap.remove();
-});
-
-watch(showRoadTraffic, (visible) => {
-	if (!map) return;
-	if (visible) {
-		trafficLayer.addTo(map);
-		loadRoadTraffic();
-		refreshRoadTraffic(true);
-	} else {
-		trafficLayer.remove();
-	}
-});
-
 onMounted(() => {
 	map = createCityMap(mapContainer.value);
-	basemap = createBasemap();
 	stopObservingSize = observeMapSize(map);
 	routeLayer = L.layerGroup().addTo(map);
 	stopLayer = L.layerGroup().addTo(map);
 	busLayer = L.layerGroup().addTo(map);
 	trafficSignalLayer = L.layerGroup().addTo(map);
-	const trafficPane = map.createPane('roadTraffic');
-	trafficPane.style.zIndex = '420';
-	trafficLayer = L.layerGroup();
 
 	map.on('zoomend', () => {
 		updateStopsVisibility();
@@ -101,52 +72,6 @@ onBeforeUnmount(() => {
 	stopObservingSize?.();
 	map?.remove();
 });
-
-function loadRoadTraffic() {
-	if (roadTraffic.value || trafficRequest) return;
-	roadTrafficStatus.value = 'Загрузка…';
-	trafficRequest = fetchJSON(API + '/simulation/traffic').then((layer) => {
-		if (lifetime.signal.aborted) return;
-		roadTraffic.value = layer;
-		roadTrafficStatus.value = layer.enabled ? (layer.edges.length ? '' : 'Нет участков с профилем') : 'Учёт отключён';
-		if (!layer.enabled) return;
-		const lines = new Map();
-		for (const edge of layer.edges) {
-			const segments = lines.get(edge.profile_id) ?? [];
-			segments.push(edge.points.map(({ lat, lon }) => [lat, lon]));
-			lines.set(edge.profile_id, segments);
-		}
-		for (const profile of layer.profiles) {
-			const estimated = profile.profile_id === 'synthetic_arterial';
-			const line = L.polyline(lines.get(profile.profile_id), {
-				pane: 'roadTraffic', weight: 6, opacity: estimated ? .72 : .9,
-				dashArray: estimated ? '8 5' : undefined, className: 'road-traffic-line',
-			}).bindTooltip('', { sticky: true });
-			line.addTo(trafficLayer);
-			trafficLines.set(profile, line);
-		}
-		refreshRoadTraffic(true);
-	}).catch(() => {
-		if (!lifetime.signal.aborted) roadTrafficStatus.value = 'Не удалось загрузить слой';
-	}).finally(() => { trafficRequest = null; });
-}
-
-function refreshRoadTraffic(force = false) {
-	if (!showRoadTraffic.value || !roadTraffic.value || simulationSecond === null) return;
-	const bucket = Math.floor(simulationSecond / 30);
-	if (!force && bucket === trafficBucket) return;
-	trafficBucket = bucket;
-	const clock = trafficClock(simulationSecond);
-	trafficTime.value = clock.label;
-	for (const [profile, line] of trafficLines) {
-		const { factor, load } = trafficLevel(profile, clock, roadTraffic.value.influence);
-		line.setStyle({ color: trafficColor(factor) });
-		const label = document.createElement('span');
-		label.textContent = (profile.label || profile.profile_id) +
-			' · скорость ×' + factor.toFixed(2) + ' · расчётная загрузка ' + Math.round(load * 100) + '%';
-		line.setTooltipContent(label);
-	}
-}
 
 function setStatus(state, label) {
 	Object.assign(connection, { state, label });
@@ -349,7 +274,6 @@ function applySnapshot(snap) {
 	if (Number.isFinite(second) && second !== simulationSecond) {
 		simulationSecond = second;
 		updateTrafficSignals();
-		refreshRoadTraffic();
 	}
 	const now = performance.now();
 	const seen = new Set();
@@ -542,26 +466,12 @@ async function connect() {
 
 		<section class="live-map__layers" aria-labelledby="live-map-layers">
 			<h2 id="live-map-layers">Слои карты</h2>
-			<label class="toggle"><input type="checkbox" v-model="showBasemap">Онлайн-подложка OpenStreetMap</label>
 			<label class="toggle"><input type="checkbox" v-model="showStops">Остановки</label>
 			<label class="toggle">
 				<input type="checkbox" v-model="showSignals">
 				<span>Светофоры <span class="toggle__status">{{ signalStatus }}</span></span>
 			</label>
 			<p v-if="showSignals" class="traffic-signal-hint">Фазы симулируются. Приблизьте карту или наведите на светофор, чтобы увидеть таймер.</p>
-			<label class="toggle">
-				<input type="checkbox" v-model="showRoadTraffic">
-				<span>Дорожная загруженность <span class="toggle__status">{{ roadTrafficStatus }}</span></span>
-			</label>
-			<div v-if="showRoadTraffic && roadTraffic?.enabled && roadTraffic.edges.length" class="road-traffic-legend">
-				<p>Расчётная модель<span v-if="trafficTime"> · {{ trafficTime }} Сургут</span></p>
-				<ul aria-label="Влияние на скорость">
-					<li><i :style="{ color: trafficColors[0] }"></i>До 2%</li>
-					<li><i :style="{ color: trafficColors[1] }"></i>2–10%</li>
-					<li><i :style="{ color: trafficColors[2] }"></i>Более 10%</li>
-				</ul>
-				<p>Пунктиром показан синтетический фон на магистралях.</p>
-			</div>
 		</section>
 
 		<section class="live-map__routes" aria-labelledby="live-map-routes">

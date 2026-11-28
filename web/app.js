@@ -10,12 +10,18 @@ import 'leaflet/dist/leaflet.css';
 import App from './App.vue';
 import './style.css';
 
+if ('serviceWorker' in navigator) {
+	// Normal browser caching remains available before the worker controls the page.
+	void navigator.serviceWorker.register(import.meta.env.BASE_URL + 'osm-tile-cache.js').catch(() => undefined);
+}
+
 const fleetPage = () => import('./pages/Fleet.vue');
 const router = createRouter({
 	history: createWebHistory(import.meta.env.BASE_URL),
 	routes: [
 		{ path: '/', redirect: { name: 'map' } },
 		{ path: '/map', name: 'map', component: () => import('./pages/LiveMap.vue'), meta: { title: 'Карта', fullMap: true } },
+		{ path: '/simulations', name: 'simulations', component: () => import('./pages/Simulations.vue'), meta: { title: 'Симуляции', fullMap: true } },
 		{ path: '/runs', name: 'fleet', component: fleetPage, meta: { title: 'Массовый прогон', fullMap: true } },
 		{ path: '/trip', name: 'trip', component: () => import('./pages/SingleTrip.vue'), meta: { title: 'Один рейс', fullMap: true } },
 		{ path: '/analytics', name: 'analytics', component: () => import('./pages/Analytics.vue'), meta: { title: 'Аналитика' } },

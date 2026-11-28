@@ -18,7 +18,7 @@ const sample = `{"osm3s":{"timestamp_osm_base":"2026-11-01T00:00:00Z"},"elements
 {"type":"node","id":1,"lat":61.25,"lon":73.30,"tags":{"highway":"traffic_signals"}},
 {"type":"node","id":2,"lat":61.25,"lon":73.31},
 {"type":"node","id":3,"lat":61.2501,"lon":73.305,"tags":{"highway":"bus_stop","name":"Сургутский госуниверситет"}},
-{"type":"way","id":10,"nodes":[1,2],"tags":{"highway":"primary","name":"проспект Ленина"}},
+{"type":"way","id":10,"nodes":[1,2],"tags":{"highway":"primary","name":"проспект Ленина","access":"private","bus":"yes","oneway":"yes","oneway:bus":"no"}},
 {"type":"relation","id":100,"tags":{"type":"route","route":"bus","ref":"10","from":"п. Финский","to":"Университет"},"members":[
  {"type":"way","ref":10,"role":"","geometry":[{"lat":61.25,"lon":73.30},null,{"lat":61.25,"lon":73.31}]},
  {"type":"node","ref":3,"role":"platform"}]}]}`
@@ -48,6 +48,11 @@ func TestLoadFromCacheWithoutNetwork(t *testing.T) {
 	if len(data.Nodes) != 3 || len(data.Ways) != 1 || data.Ways[0].Tags["name"] != "проспект Ленина" {
 		t.Fatalf("unexpected data: %+v", data)
 	}
+	for key, want := range map[string]string{"access": "private", "bus": "yes", "oneway": "yes", "oneway:bus": "no"} {
+		if got := data.Ways[0].Tags[key]; got != want {
+			t.Errorf("cached way tag %s = %q, want %q", key, got, want)
+		}
+	}
 	if !data.TrafficSignalsLoaded || len(data.TrafficSignals) != 1 || data.TrafficSignals[0].ID != 1 {
 		t.Fatalf("traffic signals: %+v", data.TrafficSignals)
 	}
@@ -58,10 +63,13 @@ func TestLoadFromCacheWithoutNetwork(t *testing.T) {
 
 func TestQuery(t *testing.T) {
 	q := Query(Config{BBox: geo.BBox{South: 61.2, West: 73.3, North: 61.3, East: 73.5}})
-	for _, want := range []string{"[out:json]", "(61.200000,73.300000,61.300000,73.500000)", "residential", "(._;>;)", `node["highway"="bus_stop"]`, `node["highway"="traffic_signals"]`, `rel["type"="route"]["route"="bus"]`, "out geom("} {
+	for _, want := range []string{"[out:json]", "(61.200000,73.300000,61.300000,73.500000)", "residential", "service", "busway", "(._;>;)", "out body;", `node["highway"="bus_stop"]`, `node["highway"="traffic_signals"]`, `rel["type"="route"]["route"="bus"]`, "out geom("} {
 		if !strings.Contains(q, want) {
 			t.Errorf("query has no %q:\n%s", want, q)
 		}
+	}
+	if strings.Contains(q, `["access"`) {
+		t.Fatalf("query would pre-filter roads whose bus access can override general restrictions:\n%s", q)
 	}
 }
 

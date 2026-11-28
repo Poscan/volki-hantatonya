@@ -1,0 +1,338 @@
+<script setup>
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import MapWorkspace from '../components/MapWorkspace.vue';
+import SimulationRouteMap from '../components/SimulationRouteMap.vue';
+import SimulationTripLog from '../components/SimulationTripLog.vue';
+import { trafficClock, trafficColors } from '../shared/road-traffic.js';
+import { elapsedLabel, timelinePoint, tripClock } from '../shared/simulation-timeline.js';
+import './simulations.css';
+
+const api = '/api/v1/simulation';
+const map = ref(null);
+const stops = shallowRef([]);
+const selected = shallowRef([]);
+const plan = shallowRef(null);
+const number = ref('');
+const departure = ref('08:00');
+const departureDate = ref(new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10));
+const departureAt = computed(() => departureDate.value + 'T' + (departure.value || '08:00') + ':00+05:00');
+const query = ref('');
+const maxStops = ref(25);
+const loadingStops = ref(true);
+const building = ref(false);
+const catalogError = ref('');
+const routeError = ref('');
+const useTraffic = ref(false);
+const trafficLayer = shallowRef(null);
+const trafficLoading = ref(false);
+const trafficError = ref('');
+const elapsed = ref(0);
+const playing = ref(false);
+const started = ref(false);
+const rate = ref(30);
+const lifetime = new AbortController();
+let request;
+let frame;
+
+const searchTerm = computed(() => query.value.trim().toLocaleLowerCase('ru').replaceAll('ё', 'е'));
+const matches = computed(() => {
+	if (!searchTerm.value) return [];
+	return stops.value.filter((stop) =>
+		stop.name.toLocaleLowerCase('ru').replaceAll('ё', 'е').includes(searchTerm.value) || stop.id === searchTerm.value).slice(0, 8);
+});
+const ready = computed(() => Boolean(number.value.trim()) && selected.value.length >= 2 && departureDate.value && departure.value && !building.value && !trafficLoading.value);
+const finished = computed(() => plan.value && elapsed.value >= plan.value.durationSeconds);
+const turnaround = computed(() => plan.value?.turnaround);
+const returning = computed(() => turnaround.value && elapsed.value >= turnaround.value.departureSeconds);
+const atTerminus = computed(() => turnaround.value && elapsed.value >= turnaround.value.arrivalSeconds && !returning.value);
+const visited = computed(() => started.value ? (plan.value?.stops.filter(({ seconds }) => seconds <= elapsed.value).length ?? 0) : 0);
+const nextStop = computed(() => plan.value?.stops[visited.value || 1]);
+const movement = computed(() => plan.value ? timelinePoint(plan.value.path, elapsed.value) : null);
+const traveledKm = computed(() => (movement.value?.distanceM ?? 0) / 1000);
+const trafficDelay = computed(() => movement.value?.trafficDelaySeconds ?? 0);
+const trafficBucket = computed(() => Math.floor((Date.parse(departureAt.value) / 1000 + elapsed.value) / 30));
+const trafficTime = computed(() => Number.isFinite(trafficBucket.value) ? trafficClock(trafficBucket.value * 30) : null);
+const waitingForSignal = computed(() => plan.value?.signalWaits.some(({ fromSeconds, toSeconds }) =>
+	elapsed.value >= fromSeconds && elapsed.value < toSeconds));
+const signalWaitSeconds = computed(() => plan.value?.signalWaits.reduce((total, wait) =>
+	total + Math.max(0, Math.min(elapsed.value, wait.toSeconds) - wait.fromSeconds), 0) ?? 0);
+const numberFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
+
+async function loadStops() {
+	catalogError.value = '';
+	loadingStops.value = true;
+	try {
+		const response = await fetch(api + '/stops', { signal: lifetime.signal });
+		if (!response.ok) throw new Error();
+		const data = await response.json();
+		if (lifetime.signal.aborted) return;
+		stops.value = data.stops;
+		maxStops.value = data.maxStops;
+	} catch {
+		if (!lifetime.signal.aborted) catalogError.value = 'Не удалось загрузить автобусные остановки.';
+	} finally {
+		if (!lifetime.signal.aborted) loadingStops.value = false;
+	}
+}
+
+function addStop(stop, locate = false) {
+	if (selected.value.at(-1)?.id === stop.id) {
+		routeError.value = 'Эта остановка уже последняя в списке.';
+		return;
+	}
+	if (selected.value.length >= maxStops.value) {
+		routeError.value = 'Можно выбрать до ' + maxStops.value + ' остановок.';
+		return;
+	}
+	selected.value = [...selected.value, stop];
+	query.value = '';
+	if (locate) map.value?.locate(stop);
+}
+
+function moveStop(index, delta) {
+	const moved = [...selected.value];
+	[moved[index], moved[index + delta]] = [moved[index + delta], moved[index]];
+	selected.value = moved;
+}
+
+function removeStop(index) {
+	selected.value = selected.value.filter((_, i) => i !== index);
+}
+
+function invalidatePlan() {
+	request?.abort();
+	request = undefined;
+	building.value = false;
+	routeError.value = '';
+	resetPlayback();
+	plan.value = null;
+}
+
+async function buildRoute() {
+	if (!ready.value) return;
+	invalidatePlan();
+	const controller = new AbortController();
+	request = controller;
+	building.value = true;
+	try {
+		const response = await fetch(api + '/route', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ number: number.value, stopIds: selected.value.map(({ id }) => id), departureAt: departureAt.value, useTraffic: useTraffic.value }),
+			signal: controller.signal,
+		});
+		if (!response.ok) throw new Error(response.status === 422 ? (await response.text()).trim() : 'Не удалось построить маршрут.');
+		const data = await response.json();
+		if (!controller.signal.aborted) plan.value = data;
+	} catch (error) {
+		if (!controller.signal.aborted) routeError.value = error.message || 'Не удалось построить маршрут.';
+	} finally {
+		if (request === controller) {
+			request = undefined;
+			building.value = false;
+		}
+	}
+}
+
+async function changeTraffic(enabled) {
+	useTraffic.value = enabled;
+	trafficError.value = '';
+	if (enabled && !trafficLayer.value) {
+		trafficLoading.value = true;
+		try {
+			const response = await fetch(api + '/traffic', { signal: lifetime.signal });
+			if (!response.ok) throw new Error();
+			const layer = await response.json();
+			if (lifetime.signal.aborted) return;
+			if (!layer.enabled) {
+				useTraffic.value = false;
+				trafficError.value = 'Учёт загруженности отключён в настройках сервера.';
+				return;
+			}
+			trafficLayer.value = layer;
+		} catch {
+			if (!lifetime.signal.aborted) {
+				useTraffic.value = false;
+				trafficError.value = 'Не удалось загрузить дорожную загруженность.';
+			}
+			return;
+		} finally {
+			trafficLoading.value = false;
+		}
+	}
+	if (plan.value) await buildRoute();
+}
+
+function pause() {
+	cancelAnimationFrame(frame);
+	playing.value = false;
+}
+
+function resetPlayback() {
+	pause();
+	elapsed.value = 0;
+	started.value = false;
+}
+
+function togglePlayback() {
+	if (playing.value) {
+		pause();
+		return;
+	}
+	if (!plan.value) return;
+	if (finished.value) elapsed.value = 0;
+	started.value = true;
+	playing.value = true;
+	let previous = performance.now();
+	function advance(now) {
+		elapsed.value = Math.min(plan.value.durationSeconds, elapsed.value + (now - previous) / 1000 * rate.value);
+		previous = now;
+		if (finished.value) pause();
+		else frame = requestAnimationFrame(advance);
+	}
+	frame = requestAnimationFrame(advance);
+}
+
+watch([selected, number, departure, departureDate], invalidatePlan);
+onMounted(loadStops);
+onBeforeUnmount(() => {
+	lifetime.abort();
+	request?.abort();
+	pause();
+});
+</script>
+
+<template>
+	<MapWorkspace title="Симуляции" wide>
+		<template #map="{ fitOptions }">
+			<SimulationRouteMap ref="map" :stops="stops" :selected="selected" :plan="plan" :elapsed="elapsed" :departure-at="departureAt"
+				:traffic-layer="useTraffic ? trafficLayer : null" :traffic-clock="trafficTime"
+				:fit-options="fitOptions" @add="addStop" />
+		</template>
+
+		<template v-if="plan" #right>
+			<SimulationTripLog :plan="plan" :visited="visited" @locate="map?.locate($event)" />
+		</template>
+
+		<template v-if="plan && started" #bottom>
+			<section class="simulation-trip-stats" aria-label="Статистика поездки">
+				<header><strong>Рейс {{ plan.number }}</strong>
+					<span v-if="finished">Завершён</span>
+					<span v-else-if="!playing">Пауза</span>
+					<span v-else-if="waitingForSignal">Ожидание зелёного</span>
+					<span v-else-if="atTerminus">Стоянка на конечной</span>
+					<span v-else>{{ returning ? 'В пути обратно' : 'В пути туда' }}</span>
+				</header>
+				<dl>
+					<div><dt>Остановки</dt><dd>{{ visited }} / {{ plan.stops.length }}</dd></div>
+					<div><dt>Время в пути</dt><dd>{{ elapsedLabel(elapsed) }}</dd></div>
+					<div><dt>Пройдено</dt><dd>{{ numberFormat.format(traveledKm) }} км</dd></div>
+					<div><dt>На светофорах</dt><dd>{{ elapsedLabel(signalWaitSeconds) }}</dd></div>
+					<div v-if="plan.trafficEnabled"><dt>Задержка от трафика</dt><dd>+{{ elapsedLabel(trafficDelay) }}</dd></div>
+				</dl>
+			</section>
+		</template>
+
+		<form class="simulation-form" @submit.prevent="buildRoute">
+			<label class="simulation-form__field">Номер рейса
+				<ElInput v-model="number" maxlength="32" placeholder="Например, 11А" />
+			</label>
+			<div class="simulation-departure">
+				<label class="simulation-form__field">Дата
+					<input v-model="departureDate" type="date" required>
+				</label>
+				<label class="simulation-form__field">Старт по Сургуту
+					<input v-model="departure" type="time" required>
+				</label>
+			</div>
+			<label class="simulation-traffic">
+				<input type="checkbox" :checked="useTraffic" :disabled="playing || building || trafficLoading"
+					@change="changeTraffic($event.target.checked)">
+				Учитывать дорожную загруженность
+			</label>
+			<p v-if="trafficLoading" role="status">Загружаем профили…</p>
+			<p v-else-if="trafficError" class="simulation-error" role="alert">{{ trafficError }}</p>
+			<div v-else-if="useTraffic && trafficLayer" class="road-traffic-legend">
+				<p>Расчётная модель<span v-if="trafficTime"> · {{ trafficTime.label }} по Сургуту</span></p>
+				<ul aria-label="Снижение скорости">
+					<li><i :style="{ color: trafficColors[0] }"></i>До 2%</li>
+					<li><i :style="{ color: trafficColors[1] }"></i>2–10%</li>
+					<li><i :style="{ color: trafficColors[2] }"></i>Более 10%</li>
+				</ul>
+				<p v-if="trafficLayer.edges.length">Пунктиром показан синтетический фон на магистралях.</p>
+				<p v-else>На дорогах графа пока нет привязанных профилей.</p>
+			</div>
+			<label class="simulation-form__field">Найти остановку
+				<ElInput v-model="query" type="search" clearable :disabled="loadingStops || !stops.length" placeholder="Название остановки" />
+			</label>
+			<p v-if="loadingStops" role="status">Загружаем остановки…</p>
+			<div v-else-if="catalogError" role="alert">{{ catalogError }}
+				<ElButton link type="primary" native-type="button" @click="loadStops">Повторить</ElButton>
+			</div>
+			<p v-else-if="!stops.length">В дорожной сети нет доступных остановок.</p>
+			<p v-else-if="searchTerm && !matches.length" role="status">Остановки не найдены.</p>
+			<ul v-if="matches.length" class="simulation-search" aria-label="Найденные остановки">
+				<li v-for="stop in matches" :key="stop.id">
+					<button type="button" @click="addStop(stop, true)">
+						{{ stop.name }} <small>OSM {{ stop.id }}</small>
+					</button>
+				</li>
+			</ul>
+			<fieldset class="simulation-stops">
+				<legend>Остановки по порядку</legend>
+				<p v-if="!selected.length">Выберите минимум две остановки. Автобус проедет их по порядку и вернётся через них обратно.</p>
+				<ol v-else>
+					<li v-for="(stop, index) in selected" :key="stop.id + '-' + index">
+						<button class="simulation-stops__name link-btn" type="button" @click="map?.locate(stop)">{{ stop.name }}</button>
+						<div class="simulation-stops__actions">
+							<button type="button" :aria-label="'Переместить вверх, остановка ' + (index + 1)"
+								:disabled="index === 0" @click="moveStop(index, -1)">↑</button>
+							<button type="button" :aria-label="'Переместить вниз, остановка ' + (index + 1)"
+								:disabled="index === selected.length - 1" @click="moveStop(index, 1)">↓</button>
+							<button type="button" :aria-label="'Удалить остановку ' + (index + 1)" @click="removeStop(index)">×</button>
+						</div>
+					</li>
+				</ol>
+			</fieldset>
+			<div class="simulation-form__actions">
+				<ElButton type="primary" native-type="submit" :disabled="!ready" :loading="building">Построить оптимальный маршрут</ElButton>
+				<ElButton v-if="selected.length" link native-type="button" @click="selected = []">Очистить</ElButton>
+			</div>
+			<p v-if="routeError" class="simulation-error" role="alert">{{ routeError }}</p>
+		</form>
+
+		<section v-if="plan" class="simulation-preview" aria-labelledby="simulation-preview-title">
+			<header>
+				<h2 id="simulation-preview-title">Рейс {{ plan.number }}</h2>
+				<ElButton link type="primary" native-type="button" @click="map?.fit()">Показать маршрут</ElButton>
+			</header>
+			<p>{{ numberFormat.format(plan.distanceM / 1000) }} км · {{ elapsedLabel(Math.ceil(plan.durationSeconds)) }} · {{ plan.stops.length }} ост.</p>
+			<dl v-if="turnaround" class="simulation-directions">
+				<div>
+					<dt>Туда</dt>
+					<dd>{{ numberFormat.format(turnaround.distanceM / 1000) }} км · {{ elapsedLabel(Math.ceil(turnaround.arrivalSeconds)) }}</dd>
+				</div>
+				<div class="simulation-directions__return">
+					<dt>Обратно</dt>
+					<dd>{{ numberFormat.format((plan.distanceM - turnaround.distanceM) / 1000) }} км · {{ elapsedLabel(Math.ceil(plan.durationSeconds - turnaround.departureSeconds)) }}</dd>
+				</div>
+			</dl>
+			<p v-if="plan.trafficEnabled">Дополнительное время движения из-за трафика: +{{ elapsedLabel(Math.round(plan.trafficDelaySeconds)) }}.</p>
+			<p>Светофоры и их фазы симулируются.</p>
+			<div class="simulation-preview__controls">
+				<ElButton type="primary" size="small" native-type="button" @click="togglePlayback">
+					{{ playing ? 'Пауза' : finished ? 'Повторить рейс' : 'Запустить автобус' }}
+				</ElButton>
+				<ElButton size="small" native-type="button" :disabled="!elapsed" @click="resetPlayback">Сначала</ElButton>
+				<label>Скорость
+					<select v-model.number="rate">
+						<option v-for="speed in [1, 10, 30, 60]" :key="speed" :value="speed">×{{ speed }}</option>
+					</select>
+				</label>
+			</div>
+			<progress :value="elapsed" :max="plan.durationSeconds" aria-label="Время движения автобуса"></progress>
+			<p><time>{{ tripClock(plan.departureAt, elapsed) }}</time><template v-if="finished"> · Рейс завершён</template><template v-else-if="nextStop"> · Далее {{ nextStop.name }}</template></p>
+		</section>
+
+	</MapWorkspace>
+</template>

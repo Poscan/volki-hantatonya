@@ -21,12 +21,12 @@ import (
 	"surgut-transit/pkg/geo"
 )
 
-// DefaultHighways — проезжие для автобуса классы дорог OSM.
+// DefaultHighways — классы дорог OSM, загружаемые для построения графов.
 var DefaultHighways = []string{
 	"motorway", "motorway_link", "trunk", "trunk_link",
 	"primary", "primary_link", "secondary", "secondary_link",
 	"tertiary", "tertiary_link", "unclassified", "residential",
-	"living_street", "busway",
+	"living_street", "busway", "service", "pedestrian", "track",
 }
 
 // Config — откуда и что выгружать.
@@ -163,7 +163,7 @@ func Query(cfg Config) string {
 
 	return fmt.Sprintf(`[out:json][timeout:%d];
 (
-  way["highway"~"^(%s)$"]["area"!="yes"]["access"!~"^(no|private)$"]%s;
+  way["highway"~"^(%s)$"]["area"!="yes"]%s;
   node["highway"="bus_stop"]%s;
   node["highway"="traffic_signals"]%s;
   node["public_transport"="platform"]["bus"="yes"]%s;

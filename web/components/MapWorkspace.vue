@@ -5,6 +5,8 @@ import './map-workspace.css';
 defineProps({ title: { type: String, required: true }, wide: Boolean });
 
 const panel = ref(null);
+const rightPanel = ref(null);
+const bottomPanel = ref(null);
 const open = ref(true);
 const titleId = useId();
 const controlsId = useId();
@@ -20,7 +22,18 @@ function fitOptions({ x: width, y: height }) {
 			paddingTopLeft[0] += bounds.width;
 		}
 	}
-	return { paddingTopLeft, paddingBottomRight: [margin, margin] };
+	const paddingBottomRight = [margin, margin];
+	const lowerOverlay = bottomPanel.value?.offsetHeight ?? 0;
+	let reservedHeight = lowerOverlay;
+	if (rightPanel.value) {
+		if (width > 1000) {
+			paddingBottomRight[0] += rightPanel.value.offsetWidth + 52;
+		} else {
+			reservedHeight = Math.min(height * .35, rightPanel.value.offsetHeight + (lowerOverlay ? 88 : 0));
+		}
+	}
+	paddingBottomRight[1] += Math.max(lowerOverlay, reservedHeight);
+	return { paddingTopLeft, paddingBottomRight };
 }
 
 defineExpose({ fitOptions });
@@ -42,5 +55,11 @@ defineExpose({ fitOptions });
 				<slot />
 			</div>
 		</aside>
+		<aside v-if="$slots.right" ref="rightPanel" class="map-workspace__right">
+			<slot name="right" />
+		</aside>
+		<div v-if="$slots.bottom" ref="bottomPanel" class="map-workspace__bottom">
+			<slot name="bottom" />
+		</div>
 	</section>
 </template>

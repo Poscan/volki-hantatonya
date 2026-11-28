@@ -129,6 +129,18 @@ func (m *SignalMatcher) matchLine(line geo.Polyline, project bool, detourFrom *g
 	return matched
 }
 
+// ApproachOffset returns the phase offset at the end of a directed edge.
+func (m *SignalMatcher) ApproachOffset(from, to geo.Point) (int, bool) {
+	if m == nil {
+		return 0, false
+	}
+	ids := m.edges[[2]geo.Point{from, to}]
+	if len(ids) == 0 {
+		return 0, false
+	}
+	return trafficsignal.Offset(slices.Min(ids)), true
+}
+
 // IsSignal reports a known signal on a drivable incoming approach.
 func (m *SignalMatcher) IsSignal(point geo.Point) bool {
 	return len(m.at[point]) > 0

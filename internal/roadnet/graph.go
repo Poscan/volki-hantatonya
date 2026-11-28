@@ -41,11 +41,13 @@ type Graph struct {
 	edges      int
 }
 
-// classes — штраф стоимости и скорость по умолчанию для класса highway.
-var classes = map[string]struct {
+// roadClass хранит штраф стоимости и скорость по умолчанию для класса highway.
+type roadClass struct {
 	penalty float64
 	speedKM float64
-}{
+}
+
+var classes = map[string]roadClass{
 	"motorway": {1.0, 70}, "motorway_link": {1.1, 50},
 	"trunk": {1.0, 60}, "trunk_link": {1.1, 40},
 	"primary": {1.0, 55}, "primary_link": {1.1, 40},
@@ -59,6 +61,15 @@ var classes = map[string]struct {
 // компоненту: из любого её узла можно доехать в любой другой с учётом
 // односторонних улиц.
 func Build(data *osm.Data, bbox geo.BBox) (*Graph, error) {
+	return build(data, bbox, generalRoad)
+}
+
+// BuildBus builds a directed graph for public-bus itinerary planning.
+func BuildBus(data *osm.Data, bbox geo.BBox) (*Graph, error) {
+	return build(data, bbox, publicBusRoad)
+}
+
+func build(data *osm.Data, bbox geo.BBox, road func(map[string]string) (roadClass, bool, bool)) (*Graph, error) {
 	g := &Graph{BBox: bbox}
 	index := map[int64]int32{}
 	nodeIdx := func(id int64) (int32, bool) {
@@ -79,11 +90,10 @@ func Build(data *osm.Data, bbox geo.BBox) (*Graph, error) {
 	}
 
 	for _, way := range data.Ways {
-		class, ok := classes[way.Tags["highway"]]
-		if !ok || way.Tags["area"] == "yes" || !allowsBus(way.Tags) {
+		if way.Tags["area"] == "yes" {
 			continue
 		}
-		forward, backward := directions(way.Tags)
+		class, forward, backward := road(way.Tags)
 		if !forward && !backward {
 			continue
 		}
@@ -128,6 +138,15 @@ func Build(data *osm.Data, bbox geo.BBox) (*Graph, error) {
 	}
 
 	return g, nil
+}
+
+func generalRoad(tags map[string]string) (roadClass, bool, bool) {
+	class, ok := classes[tags["highway"]]
+	if !ok || !allowsBus(tags) {
+		return class, false, false
+	}
+	forward, backward := directions(tags)
+	return class, forward, backward
 }
 
 // Consult the most specific OSM access tag first.
@@ -335,16 +354,21 @@ func (g *Graph) RoadEdge(step Step) model.RoadEdge {
 
 // ShortestPath — путь минимальной стоимости из from в to (Dijkstra).
 func (g *Graph) ShortestPath(from, to int32) ([]Step, error) {
-	return g.shortestPath(from, to, nil)
+	return g.shortestPath(from, to, nil, 0)
 }
 
 // ShortestPathVia finds the cheapest directed path that visits a node
 // accepted by via, including either endpoint.
 func (g *Graph) ShortestPathVia(from, to int32, via func(int32) bool) ([]Step, error) {
-	return g.shortestPath(from, to, via)
+	return g.shortestPath(from, to, via, 0)
 }
 
-func (g *Graph) shortestPath(from, to int32, via func(int32) bool) ([]Step, error) {
+// FastestPath minimizes free-flow travel time on the directed road graph.
+func (g *Graph) FastestPath(from, to int32, maxSpeedMS float64) ([]Step, error) {
+	return g.shortestPath(from, to, nil, maxSpeedMS)
+}
+
+func (g *Graph) shortestPath(from, to int32, via func(int32) bool, maxSpeedMS float64) ([]Step, error) {
 	n := len(g.Points)
 	size := n
 	source, target := int(from), int(to)
@@ -394,7 +418,11 @@ func (g *Graph) shortestPath(from, to int32, via func(int32) bool) ([]Step, erro
 					next += n
 				}
 			}
-			nd := cur.dist + e.Cost
+			cost := e.Cost
+			if maxSpeedMS > 0 {
+				cost = e.Length / min(e.SpeedMS, maxSpeedMS)
+			}
+			nd := cur.dist + cost
 			if nd < dist[next] {
 				dist[next] = nd
 				prev[next] = cur.node

@@ -17,7 +17,6 @@ defineProps({
 const emit = defineEmits(['select']);
 const assessmentMap = ref(null);
 const showSignals = ref(true);
-const showBasemap = ref(false);
 </script>
 
 <template>
@@ -25,13 +24,12 @@ const showBasemap = ref(false);
 		<template #map="{ fitOptions }">
 			<AssessmentMap ref="assessmentMap" :trip="trip" :trips="trips" :match="match"
 				:simulation-at="simulationAt" :focus="focus" :replay-at="replayAt" :fit-options="fitOptions"
-				:show-signals="showSignals" :show-basemap="showBasemap" @select="emit('select', $event)" />
+				:show-signals="showSignals" @select="emit('select', $event)" />
 		</template>
 
 		<details class="assessment-map-tools">
 			<summary>Слои карты и легенда</summary>
 			<div class="assessment-map-tools__body">
-				<label class="toggle"><input v-model="showBasemap" type="checkbox"> Онлайн-подложка OpenStreetMap</label>
 				<label v-if="simulationAt" class="toggle">
 					<input v-model="showSignals" type="checkbox"> Светофоры · симуляция фаз
 				</label>

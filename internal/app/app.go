@@ -124,19 +124,26 @@ func Run(ctx context.Context, cfg *Config) error {
 			Msg("Маршрут построен по улицам")
 	}
 
+	// Custom trips use the road directions available to buses.
+	busGraph, err := roadnet.BuildBus(data, cfg.OSM.BBox)
+	if err != nil {
+		return fmt.Errorf("build public transport road graph: %w", err)
+	}
+	busSignals := routes.NewSignalMatcher(busGraph, signals)
+	log.Info().Int("nodes", busGraph.Nodes()).Int("edges", busGraph.Edges()).Msg("Граф дорог для общественного транспорта")
+
 	// Эмуляция движения
 	simConfig := cfg.Simulation
 	var catalog *traffic.Catalog
 	var approved map[model.EdgeID]*traffic.Profile
 	if cfg.Traffic.ProfilesPath != "" {
-		catalog, approved, err = traffic.LoadFiles(cfg.Traffic, graph)
+		catalog, approved, err = traffic.LoadFiles(cfg.Traffic, busGraph)
 		if err != nil {
 			return fmt.Errorf("load traffic profiles: %w", err)
 		}
 	}
-	trafficNetwork := traffic.NewNetwork(cfg.Traffic, catalog, approved, built)
-	simConfig.Traffic = trafficNetwork
-	layer := trafficNetwork.Layer()
+	roadProfiles := traffic.NewRoadProfiles(cfg.Traffic, catalog, approved)
+	layer := roadProfiles.GraphLayer(busGraph)
 	log.Info().Int("profiles", layer.ProfileCount).Int("bound_profiles", layer.BoundProfileCount).
 		Int("mapped_edges", len(layer.Edges)).Bool("enabled", layer.Enabled).Msg("Загруженность дорог")
 	sim := simulator.New(simConfig, routeRepo, vehicleRepo, seed.PlateRegion, log)
@@ -174,7 +181,8 @@ func Run(ctx context.Context, cfg *Config) error {
 				transithttp.NewTrackMatching(gpsMatcher, runs, log),
 				transithttp.NewScenarioDemo(routeRepo, graph),
 				transithttp.NewSimulationAnalytics(sim),
-				transithttp.NewRoadTraffic(trafficNetwork),
+				transithttp.NewRoutePlanner(routes.NewPlanner(busGraph, data.Stops, simConfig.MaxSpeedKMH, busSignals, roadProfiles)),
+				transithttp.NewRoadTraffic(layer),
 				transithttp.NewTrafficSignals(data.TrafficSignalsLoaded, signals),
 			).
 				WithMiddlewares(gateway.DisableCORSMiddleware()),

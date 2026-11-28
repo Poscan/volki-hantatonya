@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router';
 const route = useRoute();
 const navigation = [
 	{ name: 'map', label: 'Карта' },
+	{ name: 'simulations', label: 'Симуляции' },
 	{ name: 'fleet', label: 'Массовый прогон' },
 	{ name: 'trip', label: 'Один рейс' },
 	{ name: 'analytics', label: 'Аналитика' },

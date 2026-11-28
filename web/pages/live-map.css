@@ -150,30 +150,3 @@
 .live-map__popup table { margin-top: 6px; border-collapse: collapse; }
 .live-map__popup td { padding: 1px 8px 1px 0; vertical-align: top; }
 .live-map__popup td:first-child { color: #6b7280; }
-
-.road-traffic-legend {
-	margin: 2px 0 8px 22px;
-	color: var(--muted);
-	font-size: .78rem;
-}
-
-.road-traffic-legend p {
-	margin: 4px 0;
-}
-
-.road-traffic-legend ul {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 4px 8px;
-	margin: 5px 0;
-	padding: 0;
-	list-style: none;
-}
-
-.road-traffic-legend i {
-	display: inline-block;
-	width: 12px;
-	margin-right: 4px;
-	border-top: 3px solid;
-	vertical-align: middle;
-}

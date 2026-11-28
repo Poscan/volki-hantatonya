@@ -1,7 +1,7 @@
 <script setup>
 import L from 'leaflet';
 import { stopStatuses, wholeMeters } from '../shared/format.js';
-import { createBasemap, createCityMap, observeMapSize } from '../shared/leaflet-map.js';
+import { createCityMap, observeMapSize } from '../shared/leaflet-map.js';
 
 import { onMounted, onBeforeUnmount, ref, watch } from 'vue';
 const planColor = '#1565c0', trackColor = '#087e69', deviationColor = '#c6253b', matchedColor = '#9343b4';
@@ -120,14 +120,14 @@ const phaseLabels = { red: 'Красный', green: 'Зелёный', yellow: '�
 const props = defineProps({
 	trip: Object, trips: { type: Array, default: () => [] }, match: Object,
 	simulationAt: [Number, String], focus: Object, replayAt: Number,
-	fitOptions: { type: Function, required: true }, showSignals: Boolean, showBasemap: Boolean,
+	fitOptions: { type: Function, required: true }, showSignals: Boolean,
 });
 const emit = defineEmits(['select']);
 
 const canvas = ref(null);
 const markerById = new Map();
 const requests = new AbortController();
-let map, overlay, buses, replay, signals, basemap, stopObservingSize;
+let map, overlay, buses, replay, signals, stopObservingSize;
 let signalMarkers = [], phases = [], signalFetchStarted = false;
 
 function fit(all = false) {
@@ -251,8 +251,6 @@ function drawSignals() {
 
 onMounted(() => {
 	map = createCityMap(canvas.value);
-	basemap = createBasemap();
-	if (props.showBasemap) basemap.addTo(map);
 	overlay = L.layerGroup().addTo(map);
 	buses = L.layerGroup().addTo(map);
 	signals = L.layerGroup();
@@ -273,10 +271,6 @@ watch(() => [props.trip, props.trip?.telemetry.length, props.trip?.report, props
 watch(() => [props.trips, props.trip?.id], drawBuses, { flush: 'post' });
 watch(() => [props.trip, props.replayAt], drawReplay, { flush: 'post' });
 watch(() => [props.simulationAt, props.showSignals], drawSignals, { flush: 'post' });
-watch(() => props.showBasemap, (visible) => {
-	if (visible) basemap.addTo(map);
-	else basemap.remove();
-});
 watch(() => props.focus, (focus) => {
 	if (!map || !focus) return;
 	const { paddingTopLeft, paddingBottomRight } = props.fitOptions(map.getSize());
