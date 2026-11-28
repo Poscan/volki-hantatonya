@@ -1,0 +1,96 @@
+.single-trip-controls h2,
+.single-trip-result > h2,
+.history-runs-header h2 {
+	margin: 0;
+	font-size: 1rem;
+}
+
+.single-trip-form {
+	display: grid;
+	gap: 12px;
+	margin-top: 12px;
+}
+
+.single-trip-form label {
+	display: grid;
+	gap: 4px;
+}
+
+.single-trip-form select,
+.single-trip-form input {
+	width: 100%;
+	padding: 8px;
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	background: var(--bg);
+	color: var(--fg);
+	font: inherit;
+}
+
+.single-trip-result > .trip__actions {
+	margin-top: 10px;
+}
+
+.history-runs-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	flex-wrap: wrap;
+}
+
+.history-table-wrapper {
+	margin-top: 12px;
+	overflow-x: auto;
+}
+
+.history-table {
+	width: 100%;
+	border-collapse: collapse;
+	text-align: left;
+}
+
+.history-table th,
+.history-table td {
+	padding: 10px 12px;
+	border-bottom: 1px solid var(--line);
+}
+
+.history-table thead th {
+	font-size: .85rem;
+	color: var(--muted);
+}
+
+.history-table tr:last-child td,
+.history-table tbody tr:last-child th {
+	border-bottom: 0;
+}
+
+.history-table td:nth-child(2) {
+	white-space: nowrap;
+}
+
+.history-actions {
+	display: flex;
+	gap: 12px;
+}
+
+.history-actions a,
+.history-runs p > a {
+	color: var(--accent);
+}
+
+@media (max-width: 720px) {
+	.history-table th,
+	.history-table td {
+		padding: 8px;
+	}
+
+	.history-table tbody th {
+		word-break: break-all;
+	}
+
+	.history-actions {
+		flex-wrap: wrap;
+	}
+}

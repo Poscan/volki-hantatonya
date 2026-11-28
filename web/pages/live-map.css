@@ -1,0 +1,221 @@
+/* Live-map page controls and Leaflet markers. */
+.live-map__heading {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 8px 20px;
+}
+
+.live-map__heading h1 { margin: 0; }
+.live-map .status {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 0;
+	color: var(--muted, #5f6b7a);
+	font-size: 13px;
+}
+.live-map .status__dot {
+	width: 9px;
+	height: 9px;
+	flex: 0 0 9px;
+	border-radius: 50%;
+	background: var(--warn, #ef6c00);
+}
+.live-map .status.is-live .status__dot { background: var(--ok, #2e7d32); }
+.live-map .status.is-error .status__dot { background: var(--err, #c62828); }
+
+.live-map .live-map__workspace {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(260px, 320px);
+	align-items: start;
+	gap: 16px;
+}
+.live-map__canvas {
+	min-width: 0;
+	height: clamp(470px, calc(100dvh - 160px), 860px);
+	overflow: hidden;
+	border-radius: 14px;
+	isolation: isolate;
+}
+.live-map__sidebar {
+	min-width: 0;
+	padding: 14px;
+}
+.live-map__sidebar h2 { margin: 0 0 8px; font-size: 16px; }
+
+.live-map .stats {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 6px;
+	margin: 0 0 16px;
+}
+.live-map .stats > div {
+	min-width: 0;
+	padding: 8px;
+	border-radius: 8px;
+	background: var(--hover, #f3f5f8);
+}
+.live-map .stats__wide { grid-column: 1 / -1; }
+.live-map .stats dt { color: var(--muted, #5f6b7a); font-size: 11px; }
+.live-map .stats dd { margin: 2px 0 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+.live-map__layers {
+	display: grid;
+	gap: 4px;
+	padding: 0 0 14px;
+	border-bottom: 1px solid var(--line, #e3e7ec);
+}
+.live-map__layers h2 { margin-bottom: 2px; }
+.live-map .toggle { display: flex; align-items: center; gap: 7px; cursor: pointer; }
+.live-map .toggle__status,
+.live-map .traffic-signal-hint,
+.live-map__search,
+.live-map__empty,
+.live-map .route__meta {
+	color: var(--muted, #5f6b7a);
+	font-size: 12px;
+}
+.live-map .traffic-signal-hint { margin: 2px 0 0 24px; }
+
+.live-map__routes { margin-top: 14px; }
+.live-map__route-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.live-map__route-heading h2 span { margin-left: 2px; color: var(--muted, #5f6b7a); font-size: 12px; font-weight: 500; }
+.live-map__search { display: grid; gap: 4px; }
+.live-map__search input {
+	width: 100%;
+	min-width: 0;
+	padding: 8px;
+	border: 1px solid var(--line, #e3e7ec);
+	border-radius: 8px;
+	color: inherit;
+	background: var(--bg, #fff);
+	font: inherit;
+	font-size: 13px;
+}
+.live-map .routes { max-height: 22rem; overflow: auto; list-style: none; margin: 8px 0 0; padding: 0; }
+.live-map .route {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 6px;
+	padding: 0 4px 0 0;
+	border-radius: 8px;
+}
+.live-map .route:hover, .live-map .route.is-active { background: var(--hover, #f3f5f8); }
+.live-map .route.is-hidden { opacity: 0.6; }
+.live-map .route input { width: 16px; height: 16px; cursor: pointer; }
+.live-map__route-focus {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	gap: 8px;
+	align-items: center;
+	padding: 6px 4px;
+	border: none;
+	border-radius: 8px;
+	background: none;
+	color: inherit;
+	text-align: left;
+	font: inherit;
+	cursor: pointer;
+}
+.live-map .route__badge {
+	min-width: 32px;
+	padding: 4px 5px;
+	border-radius: 6px;
+	color: #fff;
+	font-weight: 700;
+	text-align: center;
+}
+.live-map .route__text { min-width: 0; }
+.live-map .route__name {
+	display: block;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.live-map .route__meta { display: block; }
+.live-map .panel__footer {
+	margin-top: 12px;
+	padding-top: 8px;
+	overflow-wrap: anywhere;
+	border-top: 1px solid var(--line, #e3e7ec);
+	font-size: 11px;
+	color: var(--muted, #5f6b7a);
+}
+
+@media (max-width: 740px) {
+	.live-map .live-map__workspace { grid-template-columns: minmax(0, 1fr); }
+	.live-map__canvas { height: clamp(340px, 52dvh, 600px); }
+	.live-map .routes { max-height: 19rem; }
+}
+
+.traffic-signal-marker {
+	border: 1px solid #fff;
+	border-radius: 50%;
+	background: var(--signal-color, #8b9297);
+	box-shadow: 0 0 0 1px #202927, 0 1px 3px #0007;
+}
+.traffic-signal-marker[data-phase="red"] { --signal-color: #f05148; }
+.traffic-signal-marker[data-phase="green"] { --signal-color: #2dc674; }
+.traffic-signal-marker[data-phase="yellow"] { --signal-color: #f5c248; }
+.traffic-signal-timer {
+	position: absolute;
+	top: 50%;
+	left: 12px;
+	transform: translateY(-50%);
+	padding: 1px 4px;
+	border: 1px solid #ffffff50;
+	border-radius: 4px;
+	background: #202927;
+	color: #fff;
+	font: 600 10px/1.25 system-ui, sans-serif;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+	pointer-events: none;
+}
+.traffic-signals-compact .traffic-signal-timer { display: none; }
+
+/* Автобус: круг с номером маршрута и стрелкой направления */
+.bus { position: relative; width: 30px; height: 30px; }
+
+.bus__arrow {
+	position: absolute;
+	inset: 0;
+	transition: none;
+}
+
+.bus__arrow::before {
+	content: "";
+	position: absolute;
+	left: 50%;
+	top: -7px;
+	transform: translateX(-50%);
+	border-left: 6px solid transparent;
+	border-right: 6px solid transparent;
+	border-bottom: 9px solid var(--bus-color);
+}
+
+.bus__body {
+	position: absolute;
+	inset: 3px;
+	border-radius: 50%;
+	background: var(--bus-color);
+	border: 2px solid #fff;
+	color: #fff;
+	font: 700 11px/20px system-ui, sans-serif;
+	text-align: center;
+	box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+}
+
+.bus.is-stopped .bus__body { box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.85), 0 1px 4px rgba(0, 0, 0, 0.4); }
+.bus.is-gps-unavailable .bus__body { background-color: #716458; }
+.bus.is-gps-unavailable .bus__arrow { display: none; }
+.bus.is-dimmed { opacity: 0.25; }
+
+.live-map__popup { min-width: 180px; }
+.live-map__popup b { font-size: 14px; }
+.live-map__popup table { margin-top: 6px; border-collapse: collapse; }
+.live-map__popup td { padding: 1px 8px 1px 0; vertical-align: top; }
+.live-map__popup td:first-child { color: #6b7280; }

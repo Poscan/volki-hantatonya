@@ -10,7 +10,7 @@ const (
 //go:embed pkg/generated/api/api.swagger.json
 var OpenAPISpec embed.FS
 
-// Web — фронт: Leaflet-карта с автобусами (без сборки, статические файлы).
+// Web — встроенный фронтенд Vue и Leaflet.
 //
 //go:embed all:web
 var Web embed.FS
