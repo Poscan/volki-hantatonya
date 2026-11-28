@@ -98,7 +98,7 @@ func StartApplication(ctx context.Context, cfg *Config) error {
 	sim := simulator.New(cfg.Simulation, routeRepo, seed.PlateRegion, logger)
 	sim.RecordHistory(components.BusGraph)
 	transitSvc := transit.NewService(components.Network, routeRepo, sim)
-	tripSvc := tripsvc.NewService(sim)
+	tripSvc := tripsvc.NewService(sim, cfg.Analytics)
 
 	// Планирование рейса по выбранным остановкам
 	plannerSvc := plannersvc.NewService(

@@ -3,7 +3,9 @@ package http
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"strconv"
 
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"google.golang.org/grpc"
@@ -40,8 +42,14 @@ func (h *TripsAPIHandler) list(w http.ResponseWriter, _ *http.Request, _ map[str
 	}{Trips: h.trips.List()})
 }
 
-func (h *TripsAPIHandler) get(w http.ResponseWriter, _ *http.Request, path map[string]string) {
-	analytics, err := h.trips.Analytics(path["trip_id"])
+func (h *TripsAPIHandler) get(w http.ResponseWriter, r *http.Request, path map[string]string) {
+	thresholdM, ok := requestedThreshold(r)
+	if !ok {
+		http.Error(w, fmt.Sprintf("thresholdM: число от %d до %d", trip.MinThresholdM, trip.MaxThresholdM), http.StatusBadRequest)
+
+		return
+	}
+	analytics, err := h.trips.Analytics(path["trip_id"], thresholdM)
 	switch {
 	case errors.As(err, new(*domain.TripNotFoundError)):
 		http.Error(w, "Рейс симуляции не найден", http.StatusNotFound)
@@ -54,4 +62,16 @@ func (h *TripsAPIHandler) get(w http.ResponseWriter, _ *http.Request, path map[s
 	}
 
 	helper.WriteJSON(w, analytics)
+}
+
+func requestedThreshold(r *http.Request) (float64, bool) {
+	value := r.URL.Query().Get("thresholdM")
+	if value == "" {
+		return 0, true
+	}
+	thresholdM, err := strconv.ParseFloat(value, 64)
+	if err != nil || !trip.IsValidThreshold(thresholdM) {
+		return 0, false
+	}
+	return thresholdM, true
 }
