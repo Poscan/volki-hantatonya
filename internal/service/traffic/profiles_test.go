@@ -3,6 +3,7 @@ package traffic
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"strings"
@@ -67,19 +68,21 @@ func TestLoadRejectsMissingAndDuplicateSlots(t *testing.T) {
 }
 
 func TestScheduleInterpolationAndMidnight(t *testing.T) {
-	var p Profile
+	p := Profile{SourceSlotMinutes: halfHour}
 	p.Weekday[0] = Level{.90, .1}
-	p.Weekday[16] = Level{.60, .5}
-	p.Weekday[17] = Level{.80, .7}
-	p.Weekday[47] = Level{.80, .2}
+	p.Weekday[32] = Level{.60, .5}
+	p.Weekday[33] = Level{.70, .6}
+	p.Weekday[34] = Level{.80, .7}
+	p.Weekday[94] = Level{.80, .2}
 	p.Weekend[0] = Level{1, .4}
-	p.Weekend[16] = Level{.75, .9}
-	p.Weekend[47] = Level{.70, .8}
+	p.Weekend[32] = Level{.75, .9}
+	p.Weekend[94] = Level{.70, .8}
 	for _, test := range []struct {
 		at   string
 		want Level
 	}{
 		{"2026-11-27T03:00:00Z", Level{.60, .5}}, // Friday 08:00 in Surgut.
+		{"2026-11-27T08:07:30+05:00", Level{.65, .55}},
 		{"2026-11-27T08:15:00+05:00", Level{.70, .6}},
 		{"2026-11-27T23:45:00+05:00", Level{.90, .3}},
 		{"2026-11-28T00:00:00+05:00", Level{1, .4}},
@@ -95,6 +98,69 @@ func TestScheduleInterpolationAndMidnight(t *testing.T) {
 		if math.Abs(got.Factor-test.want.Factor) > 1e-9 || math.Abs(got.Load-test.want.Load) > 1e-9 {
 			t.Errorf("%s: got %+v, want %+v", test.at, got, test.want)
 		}
+	}
+}
+
+func TestLoadNativeQuarterHourKeepsEverySample(t *testing.T) {
+	rows := make([]slot, 0, Slots)
+	for index := range Slots {
+		factor, load := .9-float64(index)/1000, float64(index)/100
+		minutes := index * SlotMinutes
+		rows = append(rows, slot{Index: &index, Time: fmt.Sprintf("%02d:%02d", minutes/60, minutes%60), Factor: &factor, Load: &load})
+	}
+	day, err := loadDay(rows, SlotMinutes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if day[33] != (Level{.9 - 33.0/1000, .33}) {
+		t.Fatalf("quarter-hour measurement was changed: %+v", day[33])
+	}
+}
+
+func TestHistoricalCorridorEstimatesVaryByRoadAndTime(t *testing.T) {
+	file, err := os.Open("../../../configs/traffic/surgut-profiles.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	catalog, err := LoadProfiles(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	road := func(id int64, highway, name string) model.RoadEdge {
+		return model.RoadEdge{ID: model.EdgeID{Way: id, From: 10, To: 20}, Highway: highway, Name: name}
+	}
+	confirmedRoad := road(9, "primary", "улица Энтузиастов")
+	approved := catalog.Profiles["survey_001"]
+	network := NewRoadProfiles(Config{Enabled: true, Influence: 1, SyntheticFallback: true}, catalog,
+		map[model.EdgeID]*Profile{confirmedRoad.ID: approved})
+	if actual := network.Profile(confirmedRoad); actual != approved {
+		t.Fatal("estimated corridor overtook a confirmed binding")
+	}
+	busy := network.Profile(road(1, "primary", "улица Энтузиастов"))
+	quiet := network.Profile(road(2, "primary", "Дальняя улица"))
+	primary := network.Profile(road(3, "primary", ""))
+	secondary := network.Profile(road(4, "secondary", ""))
+	if busy == nil || quiet == nil || !busy.Estimated || !quiet.Estimated || busy.ID == quiet.ID || primary.ID == secondary.ID {
+		t.Fatalf("missing differentiated road estimates: %+v, %+v", busy, quiet)
+	}
+	peakLoad := func(day Day) float64 {
+		var peak float64
+		for _, level := range day {
+			peak = max(level.Load, peak)
+		}
+		return peak
+	}
+	if math.Abs(peakLoad(busy.Weekday)-1.15) > 1e-9 || math.Abs(peakLoad(quiet.Weekday)-.19) > 1e-9 {
+		t.Fatal("historical corridor load anchors were not retained")
+	}
+	weekday := time.Date(2026, 11, 23, 13, 0, 0, 0, time.UTC)
+	weekend := weekday.AddDate(0, 0, 5)
+	if At(weekday).Interpolate(busy).Load <= At(weekend).Interpolate(busy).Load ||
+		network.TravelSeconds(busy, weekday, 300) <= network.TravelSeconds(quiet, weekday, 300) ||
+		At(weekday).Interpolate(primary).Load <= At(weekday).Interpolate(secondary).Load ||
+		At(weekday).Interpolate(busy) == At(weekday.Add(15*time.Minute)).Interpolate(busy) {
+		t.Fatal("weekday, weekend, class or quarter-hour profile differences not applied")
 	}
 }
 

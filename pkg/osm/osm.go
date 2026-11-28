@@ -111,9 +111,11 @@ type Data struct {
 	// Stops — автобусные остановки в bbox
 	Stops []Stop
 	// Routes — автобусные маршруты OSM, проходящие через bbox
-	Routes               []Route
-	TrafficSignals       []Node
-	TrafficSignalsLoaded bool
+	Routes                 []Route
+	TrafficSignals         []Node
+	TrafficSignalsLoaded   bool
+	TurnRestrictions       []TurnRestriction
+	TurnRestrictionsLoaded bool
 	// Timestamp — актуальность данных OSM по версии Overpass
 	Timestamp string
 	// Source — откуда загружено: кэш или адрес Overpass
@@ -133,6 +135,7 @@ type element struct {
 type member struct {
 	Type string `json:"type"`
 	Role string `json:"role"`
+	Ref  int64  `json:"ref"`
 	// Geometry — точки линии (out geom); вне bbox Overpass отдаёт null
 	Geometry []*struct {
 		Lat float64 `json:"lat"`
@@ -171,8 +174,16 @@ func Query(cfg Config) string {
 );
 (._;>;);
 out body;
+(
+  rel[type=restriction]%s;
+  rel[type="restriction:bus"]%s;
+  rel[type="restriction:psv"]%s;
+  rel[type="restriction:motor_vehicle"]%s;
+  rel[type="restriction:vehicle"]%s;
+);
+out body;
 rel["type"="route"]["route"="bus"]%s;
-out geom%s;`, timeout, strings.Join(highways, "|"), bbox, bbox, bbox, bbox, bbox, bbox, bbox)
+out geom%s;`, timeout, strings.Join(highways, "|"), bbox, bbox, bbox, bbox, bbox, bbox, bbox, bbox, bbox, bbox, bbox, bbox)
 }
 
 // Load читает дорожную сеть из бинарного кэша, а если его нет — один раз
@@ -186,6 +197,7 @@ func Load(ctx context.Context, cfg Config, logger *zerolog.Logger) (*Data, error
 		data, err := ReadCache(cfg.CachePath)
 		switch {
 		case err == nil:
+			data = upgradeRestrictionCache(ctx, cfg, data, logger)
 			loadCachedTrafficSignals(ctx, cfg, data, logger)
 			data.Source = "cache:" + cfg.CachePath
 			logger.Info().
@@ -193,6 +205,7 @@ func Load(ctx context.Context, cfg Config, logger *zerolog.Logger) (*Data, error
 				Str("path", cfg.CachePath).
 				Int("nodes", len(data.Nodes)).
 				Int("ways", len(data.Ways)).
+				Int("turn_restrictions", len(data.TurnRestrictions)).
 				Str("osm_timestamp", data.Timestamp).
 				Msg("OSM: дорожная сеть загружена из файла")
 
@@ -275,6 +288,7 @@ func fetchAny(ctx context.Context, cfg Config, logger *zerolog.Logger) (*Data, e
 				Str("endpoint", endpoint).
 				Int("nodes", len(data.Nodes)).
 				Int("ways", len(data.Ways)).
+				Int("turn_restrictions", len(data.TurnRestrictions)).
 				Dur("took", time.Since(started)).
 				Msg("OSM: дорожная сеть выгружена")
 
@@ -318,13 +332,58 @@ func fetch(ctx context.Context, client *http.Client, endpoint, query string, tim
 	return parse(body)
 }
 
+type overpassStatusError struct {
+	code int
+	body string
+}
+
+func (err *overpassStatusError) Error() string {
+	return fmt.Sprintf("status %d: %s", err.code, err.body)
+}
+
+func queryOverpassGET(ctx context.Context, client *http.Client, endpoint, query string) ([]byte, error) {
+	target, err := url.Parse(endpoint)
+	if err != nil {
+		return nil, err
+	}
+	values := target.Query()
+	values.Set("data", query)
+	target.RawQuery = values.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	return executeOverpassRequest(client, req)
+}
+
 func queryOverpass(ctx context.Context, client *http.Client, endpoint, query string) ([]byte, error) {
+	// Use GET for the normal, compact city query. Longer custom highway
+	// filters stay in a POST body to avoid proxy URL length limits.
+	const maxCompactURL = 1800
+	if len(endpoint)+len(url.QueryEscape(query))+6 <= maxCompactURL {
+		body, err := queryOverpassGET(ctx, client, endpoint, query)
+		if err == nil {
+			return body, nil
+		}
+		var status *overpassStatusError
+		if !errors.As(err, &status) || (status.code != http.StatusMethodNotAllowed && status.code != http.StatusRequestURITooLong) {
+			return nil, err
+		}
+	}
+	return queryOverpassPOST(ctx, client, endpoint, query)
+}
+
+func queryOverpassPOST(ctx context.Context, client *http.Client, endpoint, query string) ([]byte, error) {
 	form := url.Values{"data": {query}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	return executeOverpassRequest(client, req)
+}
+
+func executeOverpassRequest(client *http.Client, req *http.Request) ([]byte, error) {
 	req.Header.Set("User-Agent", "surgut-transit-simulator/0.1")
 
 	resp, err := client.Do(req)
@@ -338,7 +397,7 @@ func queryOverpass(ctx context.Context, client *http.Client, endpoint, query str
 		return nil, fmt.Errorf("read body: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("status %d: %s", resp.StatusCode, truncate(string(body), 300))
+		return nil, &overpassStatusError{code: resp.StatusCode, body: truncate(string(body), 300)}
 	}
 
 	return body, nil
@@ -361,7 +420,7 @@ func parse(raw []byte) (*Data, error) {
 	if err != nil {
 		return nil, err
 	}
-	data := &Data{Nodes: map[int64]Node{}, Timestamp: resp.OSM3S.TimestampOSMBase, TrafficSignalsLoaded: true}
+	data := &Data{Nodes: map[int64]Node{}, Timestamp: resp.OSM3S.TimestampOSMBase, TrafficSignalsLoaded: true, TurnRestrictionsLoaded: true}
 	for _, el := range resp.Elements {
 		switch el.Type {
 		case "node":
@@ -379,6 +438,8 @@ func parse(raw []byte) (*Data, error) {
 		case "relation":
 			if route, ok := parseRoute(el); ok {
 				data.Routes = append(data.Routes, route)
+			} else if restriction, ok := parseRestriction(el); ok {
+				data.TurnRestrictions = append(data.TurnRestrictions, restriction)
 			}
 		}
 	}

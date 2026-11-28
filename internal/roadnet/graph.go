@@ -39,6 +39,7 @@ type Graph struct {
 	WayClasses []string
 	BBox       geo.BBox
 	edges      int
+	turns      *turnTable
 }
 
 // roadClass хранит штраф стоимости и скорость по умолчанию для класса highway.
@@ -66,7 +67,12 @@ func Build(data *osm.Data, bbox geo.BBox) (*Graph, error) {
 
 // BuildBus builds a directed graph for public-bus itinerary planning.
 func BuildBus(data *osm.Data, bbox geo.BBox) (*Graph, error) {
-	return build(data, bbox, publicBusRoad)
+	g, err := build(data, bbox, publicBusRoad)
+	if err != nil {
+		return nil, err
+	}
+	g.turns = compileTurns(g, data)
+	return g, nil
 }
 
 func build(data *osm.Data, bbox geo.BBox, road func(map[string]string) (roadClass, bool, bool)) (*Graph, error) {
@@ -346,7 +352,12 @@ func (g *Graph) RoadEdge(step Step) model.RoadEdge {
 	if step.Edge.Way < 0 || int(step.Edge.Way) >= len(g.WayIDs) || int(step.Edge.Way) >= len(g.WayClasses) || len(g.OSMIDs) == 0 {
 		return model.RoadEdge{}
 	}
+	var name string
+	if int(step.Edge.Way) < len(g.WayNames) {
+		name = g.WayNames[step.Edge.Way]
+	}
 	return model.RoadEdge{
+		Name:    name,
 		ID:      model.EdgeID{Way: g.WayIDs[step.Edge.Way], From: g.OSMIDs[step.From], To: g.OSMIDs[step.Edge.To]},
 		Highway: g.WayClasses[step.Edge.Way],
 	}
@@ -365,6 +376,17 @@ func (g *Graph) ShortestPathVia(from, to int32, via func(int32) bool) ([]Step, e
 
 // FastestPath minimizes free-flow travel time on the directed road graph.
 func (g *Graph) FastestPath(from, to int32, maxSpeedMS float64) ([]Step, error) {
+	if g.HasTurnRestrictions() {
+		parts, _, err := g.FastestItinerary([][]RoadWaypoint{{{Node: from}}, {{Node: to}}}, maxSpeedMS)
+		if err != nil {
+			return nil, err
+		}
+		steps := make([]Step, 0, len(parts[0]))
+		for _, part := range parts[0] {
+			steps = append(steps, part.Step)
+		}
+		return steps, nil
+	}
 	return g.shortestPath(from, to, nil, maxSpeedMS)
 }
 

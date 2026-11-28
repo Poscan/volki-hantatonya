@@ -19,6 +19,7 @@ const departureAt = computed(() => departureDate.value + 'T' + (departure.value 
 const query = ref('');
 const maxStops = ref(25);
 const loadingStops = ref(true);
+const turnsAvailable = ref(false);
 const building = ref(false);
 const catalogError = ref('');
 const routeError = ref('');
@@ -40,7 +41,7 @@ const matches = computed(() => {
 	return stops.value.filter((stop) =>
 		stop.name.toLocaleLowerCase('ru').replaceAll('ё', 'е').includes(searchTerm.value) || stop.id === searchTerm.value).slice(0, 8);
 });
-const ready = computed(() => Boolean(number.value.trim()) && selected.value.length >= 2 && departureDate.value && departure.value && !building.value && !trafficLoading.value);
+const ready = computed(() => Boolean(number.value.trim()) && selected.value.length >= 2 && turnsAvailable.value && departureDate.value && departure.value && !building.value && !trafficLoading.value);
 const finished = computed(() => plan.value && elapsed.value >= plan.value.durationSeconds);
 const turnaround = computed(() => plan.value?.turnaround);
 const returning = computed(() => turnaround.value && elapsed.value >= turnaround.value.departureSeconds);
@@ -68,6 +69,7 @@ async function loadStops() {
 		if (lifetime.signal.aborted) return;
 		stops.value = data.stops;
 		maxStops.value = data.maxStops;
+		turnsAvailable.value = data.turnRestrictionsAvailable;
 	} catch {
 		if (!lifetime.signal.aborted) catalogError.value = 'Не удалось загрузить автобусные остановки.';
 	} finally {
@@ -121,7 +123,7 @@ async function buildRoute() {
 			body: JSON.stringify({ number: number.value, stopIds: selected.value.map(({ id }) => id), departureAt: departureAt.value, useTraffic: useTraffic.value }),
 			signal: controller.signal,
 		});
-		if (!response.ok) throw new Error(response.status === 422 ? (await response.text()).trim() : 'Не удалось построить маршрут.');
+		if (!response.ok) throw new Error([422, 503].includes(response.status) ? (await response.text()).trim() : 'Не удалось построить маршрут.');
 		const data = await response.json();
 		if (!controller.signal.aborted) plan.value = data;
 	} catch (error) {
@@ -253,13 +255,15 @@ onBeforeUnmount(() => {
 			<p v-if="trafficLoading" role="status">Загружаем профили…</p>
 			<p v-else-if="trafficError" class="simulation-error" role="alert">{{ trafficError }}</p>
 			<div v-else-if="useTraffic && trafficLayer" class="road-traffic-legend">
-				<p>Расчётная модель<span v-if="trafficTime"> · {{ trafficTime.label }} по Сургуту</span></p>
+				<p>Расчётная модель · шаг {{ trafficLayer.slot_minutes }} мин<span v-if="trafficTime">
+					· {{ trafficTime.weekend ? 'выходной' : 'будни' }} · {{ trafficTime.label }} по Сургуту
+				</span></p>
 				<ul aria-label="Снижение скорости">
 					<li><i :style="{ color: trafficColors[0] }"></i>До 2%</li>
 					<li><i :style="{ color: trafficColors[1] }"></i>2–10%</li>
 					<li><i :style="{ color: trafficColors[2] }"></i>Более 10%</li>
 				</ul>
-				<p v-if="trafficLayer.edges.length">Пунктиром показан синтетический фон на магистралях.</p>
+				<p v-if="trafficLayer.edges.length">Пунктиром показаны оценки для улиц и классов дорог.</p>
 				<p v-else>На дорогах графа пока нет привязанных профилей.</p>
 			</div>
 			<label class="simulation-form__field">Найти остановку
@@ -298,7 +302,10 @@ onBeforeUnmount(() => {
 				<ElButton type="primary" native-type="submit" :disabled="!ready" :loading="building">Построить оптимальный маршрут</ElButton>
 				<ElButton v-if="selected.length" link native-type="button" @click="selected = []">Очистить</ElButton>
 			</div>
-			<p v-if="routeError" class="simulation-error" role="alert">{{ routeError }}</p>
+			<p v-if="!loadingStops && !catalogError && !turnsAvailable" class="simulation-error" role="alert">
+				В текущем снимке OSM нет данных о запретах поворотов. Маршруты доступны после обновления снимка.
+			</p>
+			<p v-else-if="routeError" class="simulation-error" role="alert">{{ routeError }}</p>
 		</form>
 
 		<section v-if="plan" class="simulation-preview" aria-labelledby="simulation-preview-title">

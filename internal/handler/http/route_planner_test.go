@@ -27,7 +27,11 @@ func TestSimulationRouteReturnsAlongPermittedBusRoads(t *testing.T) {
 	}
 	data := &osm.Data{
 		Nodes: map[int64]osm.Node{1: a, 2: b, 3: c},
-		Ways:  []osm.Way{road(11, 1, 2, ""), road(12, 2, 1, "no"), road(13, 2, 3, ""), road(14, 3, 1, "")},
+		Ways:  []osm.Way{road(11, 1, 2, ""), road(12, 2, 1, "no"), road(13, 2, 3, ""), road(14, 3, 1, ""), road(15, 2, 1, "")},
+		TurnRestrictions: []osm.TurnRestriction{
+			{ID: 20, From: []int64{11}, ViaNode: 2, To: []int64{15},
+				Tags: map[string]string{"type": "restriction", "restriction": "no_u_turn"}},
+		},
 		Stops: []osm.Stop{
 			{ID: a.ID, Lat: a.Lat, Lon: a.Lon, Name: "Начало", Kind: osm.StopPosition},
 			{ID: b.ID, Lat: b.Lat, Lon: b.Lon, Name: "Разворот", Kind: osm.StopPosition},
@@ -37,8 +41,11 @@ func TestSimulationRouteReturnsAlongPermittedBusRoads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if graph.TurnRestrictionCount() != 1 {
+		t.Fatal("expected a turn restriction for the bus at the final stop")
+	}
 	mux := server.NewGatewayMux()
-	planner := NewRoutePlanner(routesvc.NewPlanner(graph, data.Stops, 60, nil, nil))
+	planner := NewRoutePlanner(routesvc.NewPlanner(graph, data.Stops, 60, nil, nil), true)
 	if err := planner.RegisterGateway(t.Context(), mux, "", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -70,4 +77,17 @@ func TestSimulationRouteReturnsAlongPermittedBusRoads(t *testing.T) {
 		}
 	}
 	t.Fatalf("return route used the bus-prohibited shortcut: %+v", plan.Path)
+}
+
+func TestSimulationRouteUnavailableWithoutTurnData(t *testing.T) {
+	mux := server.NewGatewayMux()
+	if err := NewRoutePlanner(nil, false).RegisterGateway(t.Context(), mux, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/simulation/route", strings.NewReader(`{}`))
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusServiceUnavailable)
+	}
 }

@@ -21,14 +21,16 @@ const (
 // cacheFile — содержимое бинарного кэша. Узлы хранятся срезом: gob пишет его
 // компактнее и читает быстрее, чем map.
 type cacheFile struct {
-	Version              uint32
-	Timestamp            string
-	Nodes                []Node
-	Ways                 []Way
-	Stops                []Stop
-	Routes               []Route
-	TrafficSignals       []Node
-	TrafficSignalsLoaded bool
+	Version                uint32
+	Timestamp              string
+	Nodes                  []Node
+	Ways                   []Way
+	Stops                  []Stop
+	Routes                 []Route
+	TrafficSignals         []Node
+	TrafficSignalsLoaded   bool
+	TurnRestrictions       []TurnRestriction
+	TurnRestrictionsLoaded bool
 }
 
 // WriteCache сохраняет дорожную сеть в бинарный файл (gob + gzip).
@@ -76,6 +78,7 @@ func encodeCache(w io.Writer, data *Data) error {
 		Version: cacheVersion, Timestamp: data.Timestamp, Nodes: make([]Node, 0, len(data.Nodes)),
 		Ways: data.Ways, Stops: data.Stops, Routes: data.Routes,
 		TrafficSignals: data.TrafficSignals, TrafficSignalsLoaded: data.TrafficSignalsLoaded,
+		TurnRestrictions: data.TurnRestrictions, TurnRestrictionsLoaded: data.TurnRestrictionsLoaded,
 	}
 	for _, n := range data.Nodes {
 		file.Nodes = append(file.Nodes, n)
@@ -125,6 +128,7 @@ func ReadCache(path string) (*Data, error) {
 		Nodes: make(map[int64]Node, len(file.Nodes)), Ways: file.Ways, Stops: file.Stops,
 		Routes: file.Routes, Timestamp: file.Timestamp,
 		TrafficSignals: file.TrafficSignals, TrafficSignalsLoaded: file.TrafficSignalsLoaded,
+		TurnRestrictions: file.TurnRestrictions, TurnRestrictionsLoaded: file.TurnRestrictionsLoaded,
 	}
 	for _, n := range file.Nodes {
 		data.Nodes[n.ID] = n

@@ -15,6 +15,31 @@
       "time_of_day": null,
       "notes": "Выборочная ручная выгрузка из текстового представления таблицы 9. Не архив пробок за два дня. Дата и время замеров не установлены; геометрия и OSM ID отсутствуют. Номера точек наследуются от групп строк таблицы. Повторяющиеся названия оставлены отдельно. Визуальная сверка PDF недоступна."
     },
+    "corridor_peak_sources": {
+      "directional_counts": {
+        "title": "Решение Думы города Сургута № 221-VI ДГ от 28.12.2017, таблица 1",
+        "url": "https://dumasurgut.ru/getattachment/a0d06588-d52c-45e3-a2ad-edb165ebe41f/25438.pdf",
+        "method": "Средние по опубликованным направлениям на выбранных сечениях каждого коридора; используются только для относительной формы утреннего и вечернего пиков."
+      },
+      "load_ratios": {
+        "title": "Отчёт ПКАТИ Сургут, таблица 9",
+        "url": "https://dumasurgut.ru/upload/iblock/a1e/fdtrfh5te7pjdeo0ylvcd0f5msmtbbkt/%D0%9E%D1%82%D1%87%D0%B5%D1%82-%D0%9F%D0%9A%D0%90%D0%A2%D0%98-%D0%A1%D1%83%D1%80%D0%B3%D1%83%D1%82.pdf",
+        "method": "Исторические коэффициенты загрузки выбранных сечений для калибровки оценок коридоров."
+      }
+    },
+    "corridor_peak_anchors": [
+      {"road_name_key": "ленина", "label": "Проспект Ленина", "morning_vehicles_per_hour": 2025, "evening_vehicles_per_hour": 2125},
+      {"road_name_key": "университетская", "label": "Университетская улица", "morning_vehicles_per_hour": 1850, "evening_vehicles_per_hour": 1950},
+      {"road_name_key": "маяковского", "label": "Улица Маяковского", "morning_vehicles_per_hour": 750, "evening_vehicles_per_hour": 1000},
+      {"road_name_key": "югорский", "label": "Югорский тракт", "morning_vehicles_per_hour": 3400, "evening_vehicles_per_hour": 3550},
+      {"road_name_key": "нефтеюганское", "label": "Нефтеюганское шоссе", "morning_vehicles_per_hour": 1650, "evening_vehicles_per_hour": 1875},
+      {"road_name_key": "профсоюзов", "label": "Улица Профсоюзов", "morning_vehicles_per_hour": 1550, "evening_vehicles_per_hour": 1433},
+      {"road_name_key": "30 лет победы", "label": "Улица 30 лет Победы", "morning_vehicles_per_hour": 1417, "evening_vehicles_per_hour": 1317},
+      {"road_name_key": "дальняя", "label": "Дальняя улица", "weekday_peak_load_ratio": 0.19},
+      {"road_name_key": "энтузиастов", "label": "Улица Энтузиастов", "weekday_peak_load_ratio": 1.15},
+      {"road_name_key": "энгельса", "label": "Улица Энгельса", "weekday_peak_load_ratio": 0.46, "morning_vehicles_per_hour": 1550, "evening_vehicles_per_hour": 1650},
+      {"road_name_key": "тюменский", "label": "Тюменский тракт", "weekday_peak_load_ratio": 0.98}
+    ],
     "model": {
       "weekday_daily_volume": "reported flow_pcu_day",
       "weekend_daily_volume_factor_assumed": 0.75,

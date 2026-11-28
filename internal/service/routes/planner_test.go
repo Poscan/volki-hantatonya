@@ -160,8 +160,8 @@ func TestPlannerTrafficChangesTravelAndStopTimes(t *testing.T) {
 	for i := range traffic.Slots {
 		profile.Weekday[i], profile.Weekend[i] = traffic.Level{Factor: 1}, traffic.Level{Factor: 1}
 	}
-	profile.Weekday[16], profile.Weekday[17] = traffic.Level{Factor: .8}, traffic.Level{Factor: .8}
-	profile.Weekday[36], profile.Weekday[37] = traffic.Level{Factor: .5}, traffic.Level{Factor: .5}
+	profile.Weekday[32], profile.Weekday[33] = traffic.Level{Factor: .8}, traffic.Level{Factor: .8}
+	profile.Weekday[72], profile.Weekday[73] = traffic.Level{Factor: .5}, traffic.Level{Factor: .5}
 	profiles := traffic.NewRoadProfiles(
 		traffic.Config{Enabled: true, Influence: 1, SyntheticFallback: true},
 		&traffic.Catalog{Fallback: profile}, nil,
@@ -308,5 +308,46 @@ func TestPlannerRoundTripAppliesTrafficToTheReturnDirection(t *testing.T) {
 		!withTraffic.TrafficEnabled || withTraffic.TrafficDelaySeconds <= 0 ||
 		math.Abs(withTraffic.DurationSeconds-base.DurationSeconds-withTraffic.TrafficDelaySeconds) > 1e-9 {
 		t.Fatalf("expected delay only after the turnaround: base %+v, traffic %+v", base, withTraffic)
+	}
+}
+
+func TestPlannerRoundTripKeepsTurnRestrictionAcrossTerminus(t *testing.T) {
+	points := map[int64]geo.Point{
+		1: {Lat: 61.25, Lon: 73.390},
+		2: {Lat: 61.251, Lon: 73.390},
+		3: {Lat: 61.251, Lon: 73.394},
+	}
+	data := &osm.Data{Nodes: make(map[int64]osm.Node)}
+	for id, point := range points {
+		data.Nodes[id] = osm.Node{ID: id, Lat: point.Lat, Lon: point.Lon}
+	}
+	data.Ways = []osm.Way{
+		{ID: 11, Nodes: []int64{1, 2}, Tags: map[string]string{"highway": "primary"}},
+		{ID: 12, Nodes: []int64{2, 3}, Tags: map[string]string{"highway": "primary", "oneway": "yes"}},
+		{ID: 13, Nodes: []int64{3, 1}, Tags: map[string]string{"highway": "primary", "oneway": "yes"}},
+	}
+	data.TurnRestrictions = []osm.TurnRestriction{
+		{ID: 21, From: []int64{11}, ViaNode: 2, To: []int64{11}, Tags: map[string]string{"restriction:bus": "no_u_turn"}},
+	}
+	graph, err := roadnet.BuildBus(data, geo.BBox{South: 61, North: 62, West: 73, East: 74})
+	if err != nil {
+		t.Fatal(err)
+	}
+	planner := NewPlanner(graph, []osm.Stop{
+		{ID: 1, Name: "Начало", Kind: osm.StopPosition},
+		{ID: 2, Name: "Конечная", Kind: osm.StopPosition},
+	}, 60, nil, nil)
+	plan, err := planner.PlanRoundTrip("A", []string{"1", "2"}, time.Unix(0, 0), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var detoured bool
+	for _, point := range plan.Path[plan.Turnaround.PathIndex+1:] {
+		if point.Point == points[3] {
+			detoured = true
+		}
+	}
+	if !detoured {
+		t.Fatalf("return route violated the no U-turn restriction at the terminus: %+v", plan.Path)
 	}
 }

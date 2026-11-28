@@ -13,9 +13,14 @@ import (
 	routesvc "surgut-transit/internal/service/routes"
 )
 
-type RoutePlanner struct{ planner *routesvc.Planner }
+type RoutePlanner struct {
+	planner        *routesvc.Planner
+	turnsAvailable bool
+}
 
-func NewRoutePlanner(planner *routesvc.Planner) *RoutePlanner { return &RoutePlanner{planner: planner} }
+func NewRoutePlanner(planner *routesvc.Planner, turnsAvailable bool) *RoutePlanner {
+	return &RoutePlanner{planner: planner, turnsAvailable: turnsAvailable}
+}
 
 func (h *RoutePlanner) Register(*grpc.Server) {}
 
@@ -28,12 +33,17 @@ func (h *RoutePlanner) RegisterGateway(_ context.Context, mux *runtime.ServeMux,
 
 func (h *RoutePlanner) stops(w http.ResponseWriter, _ *http.Request, _ map[string]string) {
 	writeSimulationJSON(w, struct {
-		Stops    []routesvc.PlannerStop `json:"stops"`
-		MaxStops int                    `json:"maxStops"`
-	}{h.planner.Stops(), routesvc.MaxPlannerStops})
+		Stops                     []routesvc.PlannerStop `json:"stops"`
+		MaxStops                  int                    `json:"maxStops"`
+		TurnRestrictionsAvailable bool                   `json:"turnRestrictionsAvailable"`
+	}{h.planner.Stops(), routesvc.MaxPlannerStops, h.turnsAvailable})
 }
 
 func (h *RoutePlanner) plan(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+	if !h.turnsAvailable {
+		http.Error(w, "В текущем снимке OSM нет данных о запретах поворотов.", http.StatusServiceUnavailable)
+		return
+	}
 	var request struct {
 		Number      string   `json:"number"`
 		StopIDs     []string `json:"stopIds"`

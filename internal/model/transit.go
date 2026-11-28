@@ -40,6 +40,7 @@ type EdgeID struct {
 type RoadEdge struct {
 	ID      EdgeID
 	Highway string
+	Name    string
 }
 
 // Length — длина кольца, м.

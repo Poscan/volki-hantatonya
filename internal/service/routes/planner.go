@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -280,6 +281,9 @@ func (p *Planner) plan(number string, ids []string, departure time.Time, useTraf
 			stops = append(stops, stops[i])
 		}
 	}
+	if p.graph.HasTurnRestrictions() {
+		return p.planRestricted(number, departure, stops, turnaround, useTraffic)
+	}
 	choices := make([][]plannerChoice, len(stops))
 	choices[0] = make([]plannerChoice, len(stops[0].anchors))
 	for i := 1; i < len(stops); i++ {
@@ -318,4 +322,46 @@ func (p *Planner) plan(number string, ids []string, departure time.Time, useTraf
 		return PlannedRoute{}, fmt.Errorf("остановки расположены в одной точке дороги")
 	}
 	return p.assemblePlan(number, departure, stops, choices, best, turnaround, useTraffic && p.traffic.Active()), nil
+}
+
+func (p *Planner) planRestricted(number string, departure time.Time, stops []plannerStop, turnaround int, useTraffic bool) (PlannedRoute, error) {
+	waypoints := make([][]roadnet.RoadWaypoint, len(stops))
+	for i, stop := range stops {
+		for _, anchor := range stop.anchors {
+			waypoints[i] = append(waypoints[i], roadnet.RoadWaypoint{
+				Node: anchor.enter, Step: anchor.step, Fraction: anchor.fraction, OnEdge: anchor.onEdge,
+			})
+		}
+	}
+	legs, anchors, err := p.graph.FastestItinerary(waypoints, p.maxSpeedMS)
+	if err != nil {
+		var unreachable roadnet.UnreachableWaypointError
+		if errors.As(err, &unreachable) && unreachable.Index > 0 && unreachable.Index < len(stops) {
+			i := unreachable.Index
+			if turnaround >= 0 && i > turnaround {
+				return PlannedRoute{}, fmt.Errorf("нет разрешённого проезда обратно от остановки «%s» до остановки «%s»", stops[i-1].Name, stops[i].Name)
+			}
+			return PlannedRoute{}, fmt.Errorf("нет разрешённого проезда от остановки «%s» до остановки «%s»", stops[i-1].Name, stops[i].Name)
+		}
+		return PlannedRoute{}, err
+	}
+	var total float64
+	choices := make([][]plannerChoice, len(stops))
+	choices[0] = make([]plannerChoice, len(stops[0].anchors))
+	for i, parts := range legs {
+		var leg plannerLeg
+		for _, part := range parts {
+			length := (part.To - part.From) * part.Step.Edge.Length
+			seconds := length / min(part.Step.Edge.SpeedMS, p.maxSpeedMS)
+			leg.parts = append(leg.parts, routePart{step: part.Step, from: part.From, to: part.To, length: length, seconds: seconds})
+			leg.seconds += seconds
+		}
+		total += leg.seconds
+		choices[i+1] = make([]plannerChoice, len(stops[i+1].anchors))
+		choices[i+1][anchors[i+1]] = plannerChoice{leg: leg, previous: anchors[i]}
+	}
+	if total <= 0 {
+		return PlannedRoute{}, fmt.Errorf("остановки расположены в одной точке дороги")
+	}
+	return p.assemblePlan(number, departure, stops, choices, anchors[len(anchors)-1], turnaround, useTraffic && p.traffic.Active()), nil
 }

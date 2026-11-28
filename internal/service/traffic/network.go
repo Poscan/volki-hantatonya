@@ -24,6 +24,7 @@ type Layer struct {
 	Kind              string      `json:"data_kind"`
 	ProfileCount      int         `json:"profile_count"`
 	BoundProfileCount int         `json:"bound_profile_count"`
+	SlotMinutes       int         `json:"slot_minutes"`
 	Profiles          []*Profile  `json:"profiles"`
 	Edges             []LayerEdge `json:"edges"`
 }
@@ -60,13 +61,18 @@ func LoadFiles(cfg Config, graph *roadnet.Graph) (*Catalog, map[model.EdgeID]*Pr
 
 // RoadProfiles resolves the same time profiles for any directed edge in the graph.
 type RoadProfiles struct {
-	config   Config
-	catalog  *Catalog
-	approved map[model.EdgeID]*Profile
+	config    Config
+	catalog   *Catalog
+	approved  map[model.EdgeID]*Profile
+	estimates roadEstimates
 }
 
 func NewRoadProfiles(cfg Config, catalog *Catalog, approved map[model.EdgeID]*Profile) *RoadProfiles {
-	return &RoadProfiles{config: cfg, catalog: catalog, approved: approved}
+	source := &RoadProfiles{config: cfg, catalog: catalog, approved: approved}
+	if cfg.SyntheticFallback {
+		source.estimates = estimateRoads(catalog)
+	}
+	return source
 }
 
 func (r *RoadProfiles) Active() bool {
@@ -80,14 +86,11 @@ func (r *RoadProfiles) Profile(road model.RoadEdge) *Profile {
 	if profile := r.approved[road.ID]; profile != nil {
 		return profile
 	}
-	if r.config.SyntheticFallback && arterial(road.Highway) {
-		return r.catalog.Fallback
-	}
-	return nil
+	return r.estimates.profile(road.Highway, road.Name)
 }
 
 func (r *RoadProfiles) newLayer() Layer {
-	layer := Layer{Enabled: r.Active(), Influence: r.config.Influence, Profiles: []*Profile{}, Edges: []LayerEdge{}}
+	layer := Layer{Enabled: r.Active(), Influence: r.config.Influence, SlotMinutes: SlotMinutes, Profiles: []*Profile{}, Edges: []LayerEdge{}}
 	if r.catalog == nil {
 		return layer
 	}
@@ -193,14 +196,6 @@ func NewNetwork(cfg Config, catalog *Catalog, approved map[model.EdgeID]*Profile
 	}
 	n.layer.includeProfiles(profiles)
 	return n
-}
-
-func arterial(highway string) bool {
-	switch strings.TrimSuffix(highway, "_link") {
-	case "motorway", "trunk", "primary", "secondary":
-		return true
-	}
-	return false
 }
 
 func (n *Network) Layer() Layer { return n.layer }

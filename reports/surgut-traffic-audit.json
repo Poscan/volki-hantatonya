@@ -2522,13 +2522,13 @@
       "start": "2026-11-23T08:00:00+05:00",
       "without_traffic_s": 2976,
       "confirmed_only_s": 2976,
-      "with_fallback_s": 3132
+      "with_fallback_s": 3374
     },
     {
       "start": "2026-11-23T18:00:00+05:00",
       "without_traffic_s": 2976,
       "confirmed_only_s": 2976,
-      "with_fallback_s": 3245
+      "with_fallback_s": 3630
     }
   ]
 }

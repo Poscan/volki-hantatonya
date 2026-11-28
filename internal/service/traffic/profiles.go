@@ -7,15 +7,17 @@ import (
 	"io"
 	"math"
 	"slices"
+	"strings"
 	"time"
 	_ "time/tzdata"
 )
 
 const (
-	Slots       = 48
-	SlotMinutes = 30
+	SlotMinutes = 15
+	Slots       = 24 * 60 / SlotMinutes
 	Timezone    = "Asia/Yekaterinburg"
 	FallbackID  = "synthetic_arterial"
+	halfHour    = 30
 )
 
 var localTime = func() *time.Location {
@@ -51,18 +53,29 @@ type Level struct {
 type Day [Slots]Level
 
 type Profile struct {
-	ID      string `json:"profile_id"`
-	Road    string `json:"road_name_key"`
-	Cross   string `json:"cross_street_key"`
-	Label   string `json:"label"`
-	Weekday Day    `json:"weekday"`
-	Weekend Day    `json:"weekend"`
+	ID                string `json:"profile_id"`
+	Road              string `json:"road_name_key"`
+	Cross             string `json:"cross_street_key"`
+	Label             string `json:"label"`
+	Weekday           Day    `json:"weekday"`
+	Weekend           Day    `json:"weekend"`
+	Estimated         bool   `json:"estimated,omitempty"`
+	SourceSlotMinutes int    `json:"source_slot_minutes,omitempty"`
 }
 
 type Catalog struct {
-	Profiles map[string]*Profile
-	Kind     string
-	Fallback *Profile
+	Profiles        map[string]*Profile
+	Kind            string
+	Fallback        *Profile
+	corridorAnchors map[string]corridorAnchor
+}
+
+type corridorAnchor struct {
+	Road        string  `json:"road_name_key"`
+	Label       string  `json:"label"`
+	PeakRatio   float64 `json:"weekday_peak_load_ratio"`
+	MorningFlow float64 `json:"morning_vehicles_per_hour"`
+	EveningFlow float64 `json:"evening_vehicles_per_hour"`
 }
 
 type slot struct {
@@ -75,9 +88,10 @@ type slot struct {
 func LoadProfiles(reader io.Reader) (*Catalog, error) {
 	var source struct {
 		Metadata struct {
-			Timezone    string `json:"timezone"`
-			SlotMinutes int    `json:"slot_minutes"`
-			Kind        string `json:"data_kind"`
+			Timezone        string           `json:"timezone"`
+			SlotMinutes     int              `json:"slot_minutes"`
+			Kind            string           `json:"data_kind"`
+			CorridorAnchors []corridorAnchor `json:"corridor_peak_anchors"`
 		} `json:"metadata"`
 		Profiles []struct {
 			ID     string `json:"profile_id"`
@@ -92,54 +106,79 @@ func LoadProfiles(reader io.Reader) (*Catalog, error) {
 	if err := json.NewDecoder(reader).Decode(&source); err != nil {
 		return nil, err
 	}
-	if source.Metadata.Timezone != Timezone || source.Metadata.SlotMinutes != SlotMinutes || len(source.Profiles) == 0 {
-		return nil, fmt.Errorf("traffic dataset requires nonempty profiles, timezone %s and %d-minute slots", Timezone, SlotMinutes)
+	cadence := source.Metadata.SlotMinutes
+	if source.Metadata.Timezone != Timezone || (cadence != SlotMinutes && cadence != halfHour) || len(source.Profiles) == 0 {
+		return nil, fmt.Errorf("traffic dataset requires nonempty profiles, timezone %s and %d- or %d-minute slots", Timezone, SlotMinutes, halfHour)
 	}
-	catalog := &Catalog{Profiles: make(map[string]*Profile, len(source.Profiles)), Kind: source.Metadata.Kind}
+	catalog := &Catalog{
+		Profiles: make(map[string]*Profile, len(source.Profiles)), Kind: source.Metadata.Kind,
+		corridorAnchors: make(map[string]corridorAnchor, len(source.Metadata.CorridorAnchors)),
+	}
+	for _, anchor := range source.Metadata.CorridorAnchors {
+		key := roadKey(anchor.Road)
+		if _, duplicate := catalog.corridorAnchors[key]; duplicate || key == "" || anchor.PeakRatio < 0 ||
+			anchor.MorningFlow < 0 || anchor.EveningFlow < 0 || (anchor.MorningFlow == 0) != (anchor.EveningFlow == 0) ||
+			(anchor.PeakRatio == 0 && anchor.MorningFlow == 0) {
+			return nil, fmt.Errorf("invalid or duplicate corridor traffic anchor %q", anchor.Road)
+		}
+		catalog.corridorAnchors[key] = anchor
+	}
 	profiles := make([]*Profile, 0, len(source.Profiles))
 	for _, entry := range source.Profiles {
-		if entry.ID == "" || entry.ID == FallbackID || catalog.Profiles[entry.ID] != nil {
+		if entry.ID == "" || entry.ID == FallbackID || strings.HasPrefix(entry.ID, "synthetic_class:") ||
+			strings.HasPrefix(entry.ID, "synthetic_corridor:") || catalog.Profiles[entry.ID] != nil {
 			return nil, fmt.Errorf("invalid or duplicate traffic profile %q", entry.ID)
 		}
-		weekday, err := loadDay(entry.Days["weekday"])
+		weekday, err := loadDay(entry.Days["weekday"], cadence)
 		if err != nil {
 			return nil, fmt.Errorf("%s weekday: %w", entry.ID, err)
 		}
-		weekend, err := loadDay(entry.Days["weekend"])
+		weekend, err := loadDay(entry.Days["weekend"], cadence)
 		if err != nil {
 			return nil, fmt.Errorf("%s weekend: %w", entry.ID, err)
 		}
-		profile := &Profile{ID: entry.ID, Road: entry.Road, Cross: entry.Cross, Label: entry.Survey.Label, Weekday: weekday, Weekend: weekend}
+		profile := &Profile{
+			ID: entry.ID, Road: entry.Road, Cross: entry.Cross, Label: entry.Survey.Label,
+			Weekday: weekday, Weekend: weekend, SourceSlotMinutes: cadence,
+		}
 		catalog.Profiles[entry.ID] = profile
 		profiles = append(profiles, profile)
 	}
-	catalog.Fallback = medianProfile(profiles)
+	catalog.Fallback = medianProfile(FallbackID, "Расчётный профиль магистралей", profiles)
 	return catalog, nil
 }
 
-func loadDay(slots []slot) (Day, error) {
+func loadDay(slots []slot, cadence int) (Day, error) {
 	var day Day
-	if len(slots) != Slots {
-		return day, fmt.Errorf("expected %d intervals, got %d", Slots, len(slots))
+	stride := cadence / SlotMinutes
+	sourceSlots := Slots / stride
+	if len(slots) != sourceSlots {
+		return day, fmt.Errorf("expected %d intervals, got %d", sourceSlots, len(slots))
 	}
 	var seen [Slots]bool
 	for _, s := range slots {
-		if s.Index == nil || *s.Index < 0 || *s.Index >= Slots || seen[*s.Index] ||
+		if s.Index == nil || *s.Index < 0 || *s.Index >= sourceSlots || seen[*s.Index] ||
 			s.Factor == nil || *s.Factor <= 0 || *s.Factor > 1 || s.Load == nil || *s.Load < 0 {
 			return day, fmt.Errorf("invalid or duplicate interval at %q", s.Time)
 		}
 		i := *s.Index
-		if s.Time != fmt.Sprintf("%02d:%02d", i/2, (i%2)*SlotMinutes) {
+		minutes := i * cadence
+		if s.Time != fmt.Sprintf("%02d:%02d", minutes/60, minutes%60) {
 			return day, fmt.Errorf("wrong time for interval %d: %q", i, s.Time)
 		}
 		seen[i] = true
-		day[i] = Level{Factor: *s.Factor, Load: *s.Load}
+		day[i*stride] = Level{Factor: *s.Factor, Load: *s.Load}
+	}
+	if cadence == halfHour {
+		for i := 1; i < Slots; i += 2 {
+			day[i] = blend(day[i-1], day[(i+1)%Slots], .5)
+		}
 	}
 	return day, nil
 }
 
-func medianProfile(profiles []*Profile) *Profile {
-	fallback := &Profile{ID: FallbackID, Label: "Синтетический фон магистралей"}
+func medianProfile(id, label string, profiles []*Profile) *Profile {
+	fallback := &Profile{ID: id, Label: label, Estimated: true, SourceSlotMinutes: profiles[0].SourceSlotMinutes}
 	factors, loads := make([]float64, len(profiles)), make([]float64, len(profiles))
 	median := func(values []float64) float64 {
 		slices.Sort(values)
@@ -192,15 +231,22 @@ func (clock Clock) Interpolate(p *Profile) Level {
 	if p == nil {
 		return Level{Factor: 1}
 	}
+	if p.SourceSlotMinutes == halfHour && clock.slot >= Slots-2 {
+		// At 23:45 the interpolation endpoint is midnight of the actual
+		// following day, which differs across Friday and Sunday.
+		fraction := (float64(clock.slot-(Slots-2)) + clock.fraction) / 2
+		return blend(p.level(Slots-2, clock.weekend), p.level(0, clock.nextWeekend), fraction)
+	}
 	a := p.level(clock.slot, clock.weekend)
 	b := p.level((clock.slot+1)%Slots, clock.weekend)
 	if clock.slot == Slots-1 {
 		b = p.level(0, clock.nextWeekend)
 	}
-	return Level{
-		Factor: a.Factor + (b.Factor-a.Factor)*clock.fraction,
-		Load:   a.Load + (b.Load-a.Load)*clock.fraction,
-	}
+	return blend(a, b, clock.fraction)
+}
+
+func blend(a, b Level, fraction float64) Level {
+	return Level{Factor: a.Factor + (b.Factor-a.Factor)*fraction, Load: a.Load + (b.Load-a.Load)*fraction}
 }
 
 func EffectiveFactor(factor, influence float64) float64 {

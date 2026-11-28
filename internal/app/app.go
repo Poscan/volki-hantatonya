@@ -130,7 +130,9 @@ func Run(ctx context.Context, cfg *Config) error {
 		return fmt.Errorf("build public transport road graph: %w", err)
 	}
 	busSignals := routes.NewSignalMatcher(busGraph, signals)
-	log.Info().Int("nodes", busGraph.Nodes()).Int("edges", busGraph.Edges()).Msg("Граф дорог для общественного транспорта")
+	log.Info().Int("nodes", busGraph.Nodes()).Int("edges", busGraph.Edges()).
+		Bool("turn_restrictions_loaded", data.TurnRestrictionsLoaded).
+		Int("bus_turn_restrictions", busGraph.TurnRestrictionCount()).Msg("Граф дорог для общественного транспорта")
 
 	// Эмуляция движения
 	simConfig := cfg.Simulation
@@ -181,7 +183,7 @@ func Run(ctx context.Context, cfg *Config) error {
 				transithttp.NewTrackMatching(gpsMatcher, runs, log),
 				transithttp.NewScenarioDemo(routeRepo, graph),
 				transithttp.NewSimulationAnalytics(sim),
-				transithttp.NewRoutePlanner(routes.NewPlanner(busGraph, data.Stops, simConfig.MaxSpeedKMH, busSignals, roadProfiles)),
+				transithttp.NewRoutePlanner(routes.NewPlanner(busGraph, data.Stops, simConfig.MaxSpeedKMH, busSignals, roadProfiles), data.TurnRestrictionsLoaded),
 				transithttp.NewRoadTraffic(layer),
 				transithttp.NewTrafficSignals(data.TrafficSignalsLoaded, signals),
 			).
