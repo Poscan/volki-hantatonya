@@ -291,16 +291,23 @@
 	background: var(--legend);
 }
 
-.analytics-checks-ok {
-	color: var(--el-color-success);
+.status-badge .el-tag__content {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
 }
 
-.analytics-checks-bad {
-	color: var(--el-color-danger);
+.analytics-check .status-badge {
+	margin-right: 6px;
 }
 
 .analytics-field .el-select__wrapper {
 	min-height: 36px;
+}
+
+.analytics-field {
+	--el-input-height: 36px;
+	--el-date-editor-datetimerange-width: 100%;
 }
 
 .analytics-field--wide {

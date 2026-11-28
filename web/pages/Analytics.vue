@@ -1,8 +1,10 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue';
-import { ElOption, ElSelect } from 'element-plus';
+import { ElConfigProvider, ElDatePicker, ElOption, ElSelect } from 'element-plus';
+import ru from 'element-plus/es/locale/lang/ru.mjs';
 import 'element-plus/es/components/select/style/css';
 import 'element-plus/es/components/option/style/css';
+import 'element-plus/es/components/date-picker/style/css';
 import TripAnalyticsReport from '../components/TripAnalyticsReport.vue';
 import { buildTripAnalytics, parsePeriod, tripPeriod } from '../shared/trip-analytics.js';
 import { numberedTrips, routeVehicles, tripDay, vehicleDays } from '../shared/trip-picker.js';
@@ -18,6 +20,16 @@ const tripId = ref('');
 const from = ref('');
 const to = ref('');
 const useLatestEnd = ref(true);
+const period = computed({
+	get: () => [from.value, to.value],
+	set: (value) => {
+		const [start, end] = value ?? ['', ''];
+		if (end !== to.value) useLatestEnd.value = false;
+		from.value = start;
+		to.value = end;
+		periodError.value = '';
+	},
+});
 const loading = ref('');
 const error = ref('');
 const periodError = ref('');
@@ -151,49 +163,48 @@ onUnmounted(() => {
 			</div>
 			<p class="analytics-note">Данные поступают из симуляции на карте. Время указано по Сургуту (UTC+5).</p>
 			<p v-if="!trips.length && !loading && !error" role="status">В симуляции пока нет рейсов.</p>
-			<form v-if="trips.length" class="analytics-form" @submit.prevent="generate">
-				<div class="analytics-field">
-					<span id="analytics-route">Маршрут</span>
-					<ElSelect v-model="routeId" filterable aria-labelledby="analytics-route" :disabled="!!loading"
-						no-match-text="Нет такого маршрута" @change="selectRoute">
-						<ElOption v-for="[id, number] in routes" :key="id" :value="id" :label="number" />
-					</ElSelect>
-				</div>
-				<div class="analytics-field">
-					<span id="analytics-vehicle">Машина</span>
-					<ElSelect v-model="vehicleId" filterable aria-labelledby="analytics-vehicle" :disabled="!!loading"
-						no-match-text="Нет такой машины" @change="selectVehicle">
-						<ElOption v-for="item in vehicles" :key="item.id" :value="item.id" :label="item.plate" />
-					</ElSelect>
-				</div>
-				<div class="analytics-field">
-					<span id="analytics-day">Дата</span>
-					<ElSelect v-model="day" aria-labelledby="analytics-day" :disabled="!!loading" @change="selectDay">
-						<ElOption v-for="item in days" :key="item.id" :value="item.id" :label="item.label" />
-					</ElSelect>
-				</div>
-				<div class="analytics-field analytics-field--wide">
-					<span id="analytics-trip">Рейс и время</span>
-					<ElSelect v-model="tripId" aria-labelledby="analytics-trip" :disabled="!!loading" @change="selectTrip">
-						<ElOption v-for="item in dayTrips" :key="item.id" :value="item.id" :label="item.label" />
-					</ElSelect>
-				</div>
-				<label>
-					Начало периода
-					<input v-model="from" type="datetime-local" step="1" required :disabled="!selectedTrip || !!loading" @input="periodError = ''">
-				</label>
-				<label>
-					Конец периода
-					<input v-model="to" type="datetime-local" step="1" required :disabled="!selectedTrip || !!loading"
-						@input="periodError = ''; useLatestEnd = false">
-				</label>
-				<label>
-					Допуск от маршрута, м
-					<input v-model.number="thresholdM" type="number" :min="minThresholdM" :max="maxThresholdM" step="1"
-						placeholder="как на сервере" :disabled="!selectedTrip || !!loading" @input="thresholdError = ''">
-				</label>
-				<ElButton type="primary" native-type="submit" :disabled="!selectedTrip || !!loading">Сформировать отчёт</ElButton>
-			</form>
+			<ElConfigProvider :locale="ru">
+				<form v-if="trips.length" class="analytics-form" @submit.prevent="generate">
+					<div class="analytics-field">
+						<span id="analytics-route">Маршрут</span>
+						<ElSelect v-model="routeId" filterable aria-labelledby="analytics-route" :disabled="!!loading"
+							no-match-text="Нет такого маршрута" @change="selectRoute">
+							<ElOption v-for="[id, number] in routes" :key="id" :value="id" :label="number" />
+						</ElSelect>
+					</div>
+					<div class="analytics-field">
+						<span id="analytics-vehicle">Машина</span>
+						<ElSelect v-model="vehicleId" filterable aria-labelledby="analytics-vehicle" :disabled="!!loading"
+							no-match-text="Нет такой машины" @change="selectVehicle">
+							<ElOption v-for="item in vehicles" :key="item.id" :value="item.id" :label="item.plate" />
+						</ElSelect>
+					</div>
+					<div class="analytics-field">
+						<span id="analytics-day">Дата</span>
+						<ElSelect v-model="day" aria-labelledby="analytics-day" :disabled="!!loading" @change="selectDay">
+							<ElOption v-for="item in days" :key="item.id" :value="item.id" :label="item.label" />
+						</ElSelect>
+					</div>
+					<div class="analytics-field analytics-field--wide">
+						<span id="analytics-trip">Рейс и время</span>
+						<ElSelect v-model="tripId" aria-labelledby="analytics-trip" :disabled="!!loading" @change="selectTrip">
+							<ElOption v-for="item in dayTrips" :key="item.id" :value="item.id" :label="item.label" />
+						</ElSelect>
+					</div>
+					<div class="analytics-field analytics-field--wide">
+						<span id="analytics-period">Период</span>
+						<ElDatePicker v-model="period" type="datetimerange" value-format="YYYY-MM-DDTHH:mm:ss"
+							format="DD.MM.YYYY HH:mm:ss" range-separator="-" start-placeholder="Начало" end-placeholder="Конец"
+							:clearable="false" aria-labelledby="analytics-period" :disabled="!selectedTrip || !!loading" />
+					</div>
+					<label>
+						Допуск от маршрута, м
+						<input v-model.number="thresholdM" type="number" :min="minThresholdM" :max="maxThresholdM" step="1"
+							placeholder="как на сервере" :disabled="!selectedTrip || !!loading" @input="thresholdError = ''">
+					</label>
+					<ElButton type="primary" native-type="submit" :disabled="!selectedTrip || !!loading">Сформировать отчёт</ElButton>
+				</form>
+			</ElConfigProvider>
 			<p v-if="loading" role="status">Загружаем {{ loading }}…</p>
 			<p v-if="error || periodError || thresholdError" role="alert">{{ error || periodError || thresholdError }}</p>
 		</section>
