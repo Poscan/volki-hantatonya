@@ -42,15 +42,42 @@ type Turnaround struct {
 	DepartureSeconds float64 `json:"departureSeconds"`
 }
 
+type Closure struct {
+	Position    geo.Point `json:"position"`
+	FromSeconds float64   `json:"fromSeconds"`
+	ToSeconds   *float64  `json:"toSeconds,omitempty"`
+}
+
+type RoadClosure struct {
+	Closure
+	RoadPosition geo.Point `json:"roadPosition"`
+	RoadName     string    `json:"roadName"`
+}
+
+type SkippedStop struct {
+	Stop
+	Seconds float64 `json:"seconds"`
+}
+
+type Detour struct {
+	FromSeconds    float64 `json:"fromSeconds"`
+	ToSeconds      float64 `json:"toSeconds"`
+	ExtraDistanceM float64 `json:"extraDistanceM"`
+	ExtraSeconds   float64 `json:"extraSeconds"`
+}
+
 type PlannedRoute struct {
-	Turnaround          *Turnaround  `json:"turnaround,omitempty"`
-	TrafficEnabled      bool         `json:"trafficEnabled"`
-	TrafficDelaySeconds float64      `json:"trafficDelaySeconds"`
-	DepartureAt         time.Time    `json:"departureAt"`
-	SignalWaits         []SignalWait `json:"signalWaits"`
-	Number              string       `json:"number"`
-	Stops               []Visit      `json:"stops"`
-	Path                []RoutePoint `json:"path"`
-	DistanceM           float64      `json:"distanceM"`
-	DurationSeconds     float64      `json:"durationSeconds"`
+	Turnaround          *Turnaround   `json:"turnaround,omitempty"`
+	TrafficEnabled      bool          `json:"trafficEnabled"`
+	TrafficDelaySeconds float64       `json:"trafficDelaySeconds"`
+	DepartureAt         time.Time     `json:"departureAt"`
+	SignalWaits         []SignalWait  `json:"signalWaits"`
+	Number              string        `json:"number"`
+	Stops               []Visit       `json:"stops"`
+	Path                []RoutePoint  `json:"path"`
+	DistanceM           float64       `json:"distanceM"`
+	DurationSeconds     float64       `json:"durationSeconds"`
+	Closures            []RoadClosure `json:"closures"`
+	SkippedStops        []SkippedStop `json:"skippedStops"`
+	Detours             []Detour      `json:"detours"`
 }

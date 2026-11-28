@@ -24,73 +24,99 @@ type routeEvent struct {
 	distance, driveTime float64
 	stop                plannermodel.Stop
 	required            bool
+	stopIndex           int
 	turnaround          bool
 	signal              bool
 	offset              int
 	profile             *traffic.Profile
 }
 
-func (p *Service) assemblePlan(number string, departure time.Time, stops []plannerStop, choices [][]plannerChoice, best, turnaround int, useTraffic bool) plannermodel.PlannedRoute {
-	indices := make([]int, len(stops))
-	for i := len(stops) - 1; i >= 0; i-- {
-		indices[i] = best
-		best = choices[i][best].previous
-	}
-	var distance, driveTime float64
-	var events []routeEvent
-	for i, stop := range stops {
-		for _, part := range choices[i][indices[i]].leg.parts {
-			events = append(events, p.partEvents(part, distance, driveTime, useTraffic)...)
-			distance += part.length
-			driveTime += part.seconds
-		}
-		events = append(events, routeEvent{
-			point: stop.anchors[indices[i]].point, distance: distance, driveTime: driveTime,
-			stop: stop.Stop, required: true, turnaround: i == turnaround,
-		})
-	}
+type stopLeg struct {
+	index  int
+	stop   plannerStop
+	anchor int
+	point  geo.Point
+	parts  []routePart
+}
 
+type tripStart struct {
+	seconds, distance float64
+	resumed           bool
+}
+
+func (s tripStart) passed(event routeEvent) bool {
+	return s.resumed && event.distance <= s.distance
+}
+
+func (p *Service) assembleLegs(result *plannermodel.PlannedRoute, legs []stopLeg, start tripStart, turnaround int) []float64 {
+	events := p.legEvents(legs, start.distance, turnaround, result.TrafficEnabled)
 	mergeNearbyStops(events)
-	result := plannermodel.PlannedRoute{
-		Number: number, DepartureAt: departure, DistanceM: distance, TrafficEnabled: useTraffic,
-		SignalWaits: []plannermodel.SignalWait{},
+	arrivals := make([]float64, len(legs))
+	legByStop := make(map[int]int, len(legs))
+	for i, leg := range legs {
+		legByStop[leg.index] = i
 	}
-	var elapsed, previousDrive float64
+	departure := result.DepartureAt
+	elapsed, distance := start.seconds, start.distance
+	var previousDrive float64
 	for i, event := range events {
 		freeFlow := max(0, event.driveTime-previousDrive)
 		movementTime := p.traffic.TravelSeconds(event.profile, departure.Add(virtualDuration(elapsed)), freeFlow)
 		elapsed += movementTime
 		result.TrafficDelaySeconds += max(0, movementTime-freeFlow)
 		previousDrive = event.driveTime
-		addPoint(&result, event, elapsed)
-		if event.signal {
+		distance = event.distance
+		addPoint(result, event, elapsed)
+		if event.signal && !start.passed(event) {
 			wait := trafficsignal.WaitUntilGreen(departure.Add(virtualDuration(elapsed)), event.offset).Seconds()
 			if wait > 0 {
 				result.SignalWaits = append(result.SignalWaits, plannermodel.SignalWait{
 					Position: event.point, FromSeconds: elapsed, ToSeconds: elapsed + wait,
 				})
 				elapsed += wait
-				addPoint(&result, event, elapsed)
+				addPoint(result, event, elapsed)
 			}
 		}
 		if event.stop.ID != "" {
 			result.Stops = append(result.Stops, plannermodel.Visit{
 				Stop: event.stop, RoadPosition: event.point, Seconds: elapsed,
 			})
+			if event.required {
+				arrivals[legByStop[event.stopIndex]] = elapsed
+			}
 			if event.turnaround {
 				result.Turnaround = &plannermodel.Turnaround{
 					StopIndex: len(result.Stops) - 1, PathIndex: len(result.Path) - 1, DistanceM: event.distance,
 					ArrivalSeconds: elapsed, DepartureSeconds: elapsed + plannerDwell,
 				}
 			}
-			if i > 0 && i < len(events)-1 {
+			firstStop := event.required && event.stopIndex == 0
+			if !firstStop && i < len(events)-1 {
 				elapsed += plannerDwell
-				addPoint(&result, event, elapsed)
+				addPoint(result, event, elapsed)
 			}
 		}
 	}
+	result.DistanceM = distance
 	result.DurationSeconds = elapsed
-	return result
+	return arrivals
+}
+
+func (p *Service) legEvents(legs []stopLeg, distance float64, turnaround int, useTraffic bool) []routeEvent {
+	var driveTime float64
+	var events []routeEvent
+	for _, leg := range legs {
+		for _, part := range leg.parts {
+			events = append(events, p.partEvents(part, distance, driveTime, useTraffic)...)
+			distance += part.length
+			driveTime += part.seconds
+		}
+		events = append(events, routeEvent{
+			point: leg.point, distance: distance, driveTime: driveTime,
+			stop: leg.stop.Stop, required: true, stopIndex: leg.index, turnaround: leg.index == turnaround,
+		})
+	}
+	return events
 }
 
 func virtualDuration(seconds float64) time.Duration {

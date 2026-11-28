@@ -210,13 +210,13 @@ type plannerChoice struct {
 
 // Plan keeps the requested stop order and minimizes travel time across valid approach directions.
 func (p *Service) Plan(number string, ids []string, departure time.Time, useTraffic bool) (plannermodel.PlannedRoute, error) {
-	return p.plan(number, ids, departure, useTraffic, false)
+	return p.plan(number, ids, departure, useTraffic, false, nil)
 }
 
 // PlanRoundTrip uses a shared destination anchor for the turn and independently
 // searches the directed road graph for each leg in both directions.
 // departureAt == nil — сегодня в 08:00 по Сургуту.
-func (p *Service) PlanRoundTrip(number string, ids []string, departureAt *time.Time, useTraffic bool) (plannermodel.PlannedRoute, error) {
+func (p *Service) PlanRoundTrip(number string, ids []string, departureAt *time.Time, useTraffic bool, closures []plannermodel.Closure) (plannermodel.PlannedRoute, error) {
 	if !p.turnsAvailable {
 		return plannermodel.PlannedRoute{}, domain.NewTurnRestrictionsUnavailableError()
 	}
@@ -226,19 +226,23 @@ func (p *Service) PlanRoundTrip(number string, ids []string, departureAt *time.T
 		departure = departureAt.In(surgut)
 	}
 
-	return p.plan(number, ids, departure, useTraffic, true)
+	return p.plan(number, ids, departure, useTraffic, true, closures)
 }
 
 // TurnRestrictionsAvailable — в снимке OSM есть запреты поворотов.
 func (p *Service) TurnRestrictionsAvailable() bool { return p.turnsAvailable }
 
-func (p *Service) plan(number string, ids []string, departure time.Time, useTraffic, roundTrip bool) (plannermodel.PlannedRoute, error) {
+func (p *Service) plan(number string, ids []string, departure time.Time, useTraffic, roundTrip bool, closureRequests []plannermodel.Closure) (plannermodel.PlannedRoute, error) {
 	number = strings.TrimSpace(number)
 	if number == "" || len([]rune(number)) > 32 {
 		return plannermodel.PlannedRoute{}, domain.NewPlanRejectedError("укажите номер рейса длиной до 32 символов")
 	}
 	if len(ids) < 2 || len(ids) > MaxStops {
 		return plannermodel.PlannedRoute{}, domain.NewPlanRejectedError(fmt.Sprintf("выберите от 2 до %d остановок", MaxStops))
+	}
+	closures, err := p.roadClosures(closureRequests)
+	if err != nil {
+		return plannermodel.PlannedRoute{}, err
 	}
 	stops := make([]plannerStop, len(ids))
 	for i, id := range ids {
@@ -258,9 +262,30 @@ func (p *Service) plan(number string, ids []string, departure time.Time, useTraf
 			stops = append(stops, stops[i])
 		}
 	}
+	var legs []stopLeg
 	if p.graph.HasTurnRestrictions() {
-		return p.planRestricted(number, departure, stops, turnaround, useTraffic)
+		legs, err = p.restrictedLegs(stops, turnaround)
+	} else {
+		legs, err = p.freeLegs(stops, turnaround)
 	}
+	if err != nil {
+		return plannermodel.PlannedRoute{}, err
+	}
+	if legsSeconds(legs) <= 0 {
+		return plannermodel.PlannedRoute{}, domain.NewPlanRejectedError("остановки расположены в одной точке дороги")
+	}
+	trip := p.newTrip(number, departure, stops, legs, turnaround, useTraffic && p.traffic.Active())
+	return p.applyClosures(trip, closures), nil
+}
+
+func noPassageError(stops []plannerStop, turnaround, i int) error {
+	if turnaround >= 0 && i > turnaround {
+		return domain.NewPlanRejectedError(fmt.Sprintf("нет разрешённого проезда обратно от остановки «%s» до остановки «%s»", stops[i-1].Name, stops[i].Name))
+	}
+	return domain.NewPlanRejectedError(fmt.Sprintf("нет разрешённого проезда от остановки «%s» до остановки «%s»", stops[i-1].Name, stops[i].Name))
+}
+
+func (p *Service) freeLegs(stops []plannerStop, turnaround int) ([]stopLeg, error) {
 	choices := make([][]plannerChoice, len(stops))
 	choices[0] = make([]plannerChoice, len(stops[0].anchors))
 	for i := 1; i < len(stops); i++ {
@@ -282,10 +307,7 @@ func (p *Service) plan(number string, ids []string, departure time.Time, useTraf
 			reachable = reachable || !math.IsInf(best.total, 1)
 		}
 		if !reachable {
-			if roundTrip && i > turnaround {
-				return plannermodel.PlannedRoute{}, domain.NewPlanRejectedError(fmt.Sprintf("нет разрешённого проезда обратно от остановки «%s» до остановки «%s»", stops[i-1].Name, stops[i].Name))
-			}
-			return plannermodel.PlannedRoute{}, domain.NewPlanRejectedError(fmt.Sprintf("нет разрешённого проезда от остановки «%s» до остановки «%s»", stops[i-1].Name, stops[i].Name))
+			return nil, noPassageError(stops, turnaround, i)
 		}
 	}
 	last := choices[len(choices)-1]
@@ -295,50 +317,62 @@ func (p *Service) plan(number string, ids []string, departure time.Time, useTraf
 			best = i
 		}
 	}
-	if last[best].total <= 0 {
-		return plannermodel.PlannedRoute{}, domain.NewPlanRejectedError("остановки расположены в одной точке дороги")
+	legs := make([]stopLeg, len(stops))
+	for i := len(stops) - 1; i >= 0; i-- {
+		legs[i] = stopLeg{index: i, stop: stops[i], anchor: best, point: stops[i].anchors[best].point, parts: choices[i][best].leg.parts}
+		best = choices[i][best].previous
 	}
-	return p.assemblePlan(number, departure, stops, choices, best, turnaround, useTraffic && p.traffic.Active()), nil
+	return legs, nil
 }
 
-func (p *Service) planRestricted(number string, departure time.Time, stops []plannerStop, turnaround int, useTraffic bool) (plannermodel.PlannedRoute, error) {
+func (p *Service) restrictedLegs(stops []plannerStop, turnaround int) ([]stopLeg, error) {
 	waypoints := make([][]roadnet.RoadWaypoint, len(stops))
 	for i, stop := range stops {
-		for _, anchor := range stop.anchors {
-			waypoints[i] = append(waypoints[i], roadnet.RoadWaypoint{
-				Node: anchor.enter, Step: anchor.step, Fraction: anchor.fraction, OnEdge: anchor.onEdge,
-			})
-		}
+		waypoints[i] = stop.waypoints()
 	}
-	legs, anchors, err := p.graph.FastestItinerary(waypoints, p.maxSpeedMS)
+	parts, anchors, err := p.graph.FastestItinerary(waypoints, p.maxSpeedMS)
 	if err != nil {
 		var unreachable roadnet.UnreachableWaypointError
 		if errors.As(err, &unreachable) && unreachable.Index > 0 && unreachable.Index < len(stops) {
-			i := unreachable.Index
-			if turnaround >= 0 && i > turnaround {
-				return plannermodel.PlannedRoute{}, domain.NewPlanRejectedError(fmt.Sprintf("нет разрешённого проезда обратно от остановки «%s» до остановки «%s»", stops[i-1].Name, stops[i].Name))
-			}
-			return plannermodel.PlannedRoute{}, domain.NewPlanRejectedError(fmt.Sprintf("нет разрешённого проезда от остановки «%s» до остановки «%s»", stops[i-1].Name, stops[i].Name))
+			return nil, noPassageError(stops, turnaround, unreachable.Index)
 		}
-		return plannermodel.PlannedRoute{}, err
+		return nil, err
 	}
+	legs := make([]stopLeg, len(stops))
+	legs[0] = stopLeg{index: 0, stop: stops[0], anchor: anchors[0], point: stops[0].anchors[anchors[0]].point}
+	for i, leg := range parts {
+		stop := stops[i+1]
+		legs[i+1] = stopLeg{index: i + 1, stop: stop, anchor: anchors[i+1], point: stop.anchors[anchors[i+1]].point, parts: p.routeParts(leg)}
+	}
+	return legs, nil
+}
+
+func (s plannerStop) waypoints() []roadnet.RoadWaypoint {
+	waypoints := make([]roadnet.RoadWaypoint, 0, len(s.anchors))
+	for _, anchor := range s.anchors {
+		waypoints = append(waypoints, roadnet.RoadWaypoint{
+			Node: anchor.enter, Step: anchor.step, Fraction: anchor.fraction, OnEdge: anchor.onEdge,
+		})
+	}
+	return waypoints
+}
+
+func (p *Service) routeParts(parts []roadnet.RoadPart) []routePart {
+	result := make([]routePart, 0, len(parts))
+	for _, part := range parts {
+		length := (part.To - part.From) * part.Step.Edge.Length
+		seconds := length / min(part.Step.Edge.SpeedMS, p.maxSpeedMS)
+		result = append(result, routePart{step: part.Step, from: part.From, to: part.To, length: length, seconds: seconds})
+	}
+	return result
+}
+
+func legsSeconds(legs []stopLeg) float64 {
 	var total float64
-	choices := make([][]plannerChoice, len(stops))
-	choices[0] = make([]plannerChoice, len(stops[0].anchors))
-	for i, parts := range legs {
-		var leg plannerLeg
-		for _, part := range parts {
-			length := (part.To - part.From) * part.Step.Edge.Length
-			seconds := length / min(part.Step.Edge.SpeedMS, p.maxSpeedMS)
-			leg.parts = append(leg.parts, routePart{step: part.Step, from: part.From, to: part.To, length: length, seconds: seconds})
-			leg.seconds += seconds
+	for _, leg := range legs {
+		for _, part := range leg.parts {
+			total += part.seconds
 		}
-		total += leg.seconds
-		choices[i+1] = make([]plannerChoice, len(stops[i+1].anchors))
-		choices[i+1][anchors[i+1]] = plannerChoice{leg: leg, previous: anchors[i]}
 	}
-	if total <= 0 {
-		return plannermodel.PlannedRoute{}, domain.NewPlanRejectedError("остановки расположены в одной точке дороги")
-	}
-	return p.assemblePlan(number, departure, stops, choices, anchors[len(anchors)-1], turnaround, useTraffic && p.traffic.Active()), nil
+	return total
 }
