@@ -31,15 +31,15 @@ jobs:
           password: 123123123
 
       - name: Build and push image
+        id: image
         uses: docker/build-push-action@v6
         with:
           context: ${{ env.DIR_WEBAPP }}
           file: ./Dockerfile
           push: true
           pull: true
-          # сбрасываем кеш только для стадий frontend и builder,
-          # кеш npm ci / go mod download сохраняется
-          no-cache-filters: frontend,builder
+          build-args: |
+            APP_REVISION=${{ github.sha }}
           tags: |
             ${{ env.IMAGE_DOCKERHUB }}:latest
             ${{ env.IMAGE_DOCKERHUB }}:${{ github.run_number }}
@@ -47,60 +47,69 @@ jobs:
 
       - name: Deploy over SSH
         uses: appleboy/ssh-action@v1.0.3
+        env:
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+          IMAGE_REPOSITORY: ${{ env.IMAGE_DOCKERHUB }}
         with:
           host: 31.130.135.240
           username: root
           password: k+_craFfn7q#WZ
           port: 22
           command_timeout: 20m
+          envs: IMAGE_DIGEST,IMAGE_REPOSITORY
           script: |
             set -e
             cd /opt/hacktontemplate
-            IMAGE=${{ env.IMAGE_DOCKERHUB }}:latest
-
-            echo "=== compose images (до pull) ==="
-            docker compose config --images
-
-            # 1. Удаляем локальный latest, чтобы pull гарантированно скачал свежий
-            docker image rm -f "$IMAGE" || true
-
-            # 2. Скачиваем и принудительно пересоздаём
-            docker compose pull
-            docker compose up -d --force-recreate --remove-orphans
-
-            # 3. Контейнер обязан работать на только что скачанном образе
-            want=$(docker image inspect "$IMAGE" --format '{{.Id}}')
-            want_digest=$(docker image inspect "$IMAGE" --format '{{index .RepoDigests 0}}')
-            container=$(docker compose ps -q | head -n 1)
-            if [ -z "$container" ]; then
-              echo "Нет запущенных контейнеров в compose"
-              docker compose ps -a
-              docker compose logs --tail 80
+            pinned_image="$IMAGE_REPOSITORY@${IMAGE_DIGEST:?Missing build digest}"
+            compose_image=$(docker compose config --images webapp)
+            if [ "$compose_image" != "$IMAGE_REPOSITORY:latest" ]; then
+              echo "Unexpected webapp image in server Compose: $compose_image" >&2
               exit 1
             fi
-            got=$(docker inspect "$container" --format '{{.Image}}')
-            if [ "$want" != "$got" ]; then
-              echo "Контейнер работает на другом образе."
-              echo "  want: $want ($want_digest)"
-              echo "  got:  $got"
-              echo "Образы в compose на сервере:"
-              docker compose config --images
-              docker compose ps -a
-              exit 1
-            fi
-            echo "Контейнер запущен на образе: $got ($want_digest)"
 
-            # 4. Ждём, пока сервис ответит (первый старт выгружает OSM несколько минут)
-            for i in $(seq 1 90); do
-              if curl -fsS -m 5 http://127.0.0.1:8080/health >/dev/null; then
-                echo "Выкатка прошла: $got"
-                # чистим только образы, которые не используются и старше 24ч
-                docker image prune -af --filter "until=24h" || true
+            docker pull "$pinned_image"
+            docker tag "$pinned_image" "$compose_image"
+            docker compose up -d --pull never --force-recreate webapp
+
+            want=$(docker image inspect "$pinned_image" --format '{{.Id}}')
+            for i in $(seq 1 70); do
+              container=$(docker compose ps -q webapp)
+              if [ -n "$container" ] &&
+                 [ "$(docker inspect "$container" --format '{{.Image}}')" = "$want" ] &&
+                 curl -fsS -m 3 http://127.0.0.1:8080/health >/dev/null &&
+                 release=$(curl -fsS -m 3 http://127.0.0.1:8080/app/release.txt) &&
+                 [ "$(printf '%s\n' "$release" | head -n 1)" = '${{ github.sha }}' ]; then
+                echo "webapp is serving $pinned_image"
                 exit 0
               fi
               sleep 10
             done
-            echo "Сервис не ответил за 15 минут"
-            docker compose ps
-            docker compose logs --tail 80
+            echo "webapp on :8080 did not serve revision ${{ github.sha }}" >&2
+            docker compose ps -a webapp
+            docker compose logs --tail 80 webapp
             exit 1
+
+      - name: Verify public frontend
+        env:
+          APP_URL: ${{ vars.PUBLIC_APP_URL || 'http://31.130.135.240:8080/app/' }}
+          APP_REVISION: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          app_url="${APP_URL%/}/"
+          release=$(curl -fsS --retry 3 --retry-all-errors --max-time 10 "${app_url}release.txt?revision=$APP_REVISION")
+          readarray -t metadata <<< "$release"
+          if [ "${metadata[0]}" != "$APP_REVISION" ]; then
+            echo "Public URL returned revision ${metadata[0]}, expected $APP_REVISION" >&2
+            exit 1
+          fi
+          index_file=$(mktemp)
+          trap 'rm -f "$index_file"' EXIT
+          curl -fsS --retry 3 --retry-all-errors --max-time 10 -o "$index_file" "${app_url}?revision=$APP_REVISION"
+          index_checksum=$(sha256sum "$index_file")
+          if [ "${index_checksum%% *}" != "${metadata[1]:-}" ]; then
+            echo "Public frontend HTML differs from the HTML in the deployed image" >&2
+            exit 1
+          fi
+          entry_asset=$(sed -n 's/.*<script type="module"[^>]* src="\/app\/\(assets\/[^" ]*\.js\)".*/\1/p' "$index_file")
+          test -n "$entry_asset"
+          curl -fsS --retry 3 --retry-all-errors --max-time 10 -o /dev/null "$app_url$entry_asset"

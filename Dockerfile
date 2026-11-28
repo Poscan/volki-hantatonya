@@ -10,9 +10,13 @@ RUN npm ci --no-audit --no-fund
 # 2. Исходники — этот слой инвалидируется при любом изменении в web/
 COPY web/ ./
 
+ARG APP_REVISION
+
 # 3. Принудительно чистим возможный старый dist и собираем заново
 RUN rm -rf dist build out .vite && \
     npm run build && \
+    index_checksum=$(sha256sum dist/index.html) && \
+    printf '%s\n%s\n' "${APP_REVISION:-local}" "${index_checksum%% *}" > dist/release.txt && \
     echo "--- dist contents ---" && \
     find dist -maxdepth 2 -type f | sort | head -50
 
