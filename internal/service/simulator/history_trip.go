@@ -29,8 +29,6 @@ const (
 	shortLossLatest    = 0.4
 	longLossEarliest   = 0.55
 	longLossLatest     = 0.8
-	initialTemper      = 0.85
-	temperRange        = 0.25
 	minHistoryDuration = 10 * time.Minute
 )
 
@@ -49,7 +47,7 @@ type historyRecorder struct {
 func (s *Simulator) newHistoryRecorder(route *routemodel.Route, vehicle vehiclemodel.Vehicle, start time.Time, problems []string, random *rand.Rand) *historyRecorder {
 	b := &bus{
 		route:  route,
-		temper: initialTemper + random.Float64()*temperRange,
+		temper: nominalTemper,
 		state: vehiclemodel.Vehicle{
 			ID: vehicle.ID, RouteID: route.ID, Plate: vehicle.Plate,
 			Status: vehiclemodel.VehicleMoving, NextStop: nextStopIndex(route, 0),
@@ -63,7 +61,7 @@ func (s *Simulator) newHistoryRecorder(route *routemodel.Route, vehicle vehiclem
 		Route: route, Checkpoints: s.tripSchedule(route, start, 0),
 	}}
 	return &historyRecorder{
-		engine: &Simulator{cfg: s.cfg, rnd: random}, route: route, bus: b, trip: trip,
+		engine: s.nominalEngine(), route: route, bus: b, trip: trip,
 		problems: problems, random: random,
 	}
 }
