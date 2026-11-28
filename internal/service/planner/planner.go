@@ -20,8 +20,10 @@ import (
 )
 
 const (
-	MaxStops     = 25
-	plannerDwell = 15
+	MaxStops           = 25
+	MaxBuses           = 10
+	MaxIntervalSeconds = 3600
+	plannerDwell       = 15
 )
 
 type roadAnchor struct {
@@ -210,48 +212,84 @@ type plannerChoice struct {
 
 // Plan keeps the requested stop order and minimizes travel time across valid approach directions.
 func (p *Service) Plan(number string, ids []string, departure time.Time, useTraffic bool) (plannermodel.PlannedRoute, error) {
-	return p.plan(number, ids, departure, useTraffic, false, nil)
+	routes, err := p.plan(number, ids, []time.Time{departure}, useTraffic, false, nil)
+	if err != nil {
+		return plannermodel.PlannedRoute{}, err
+	}
+	return routes[0], nil
 }
 
 // PlanRoundTrip uses a shared destination anchor for the turn and independently
 // searches the directed road graph for each leg in both directions.
 // departureAt == nil — сегодня в 08:00 по Сургуту.
 func (p *Service) PlanRoundTrip(number string, ids []string, departureAt *time.Time, useTraffic bool, closures []plannermodel.Closure) (plannermodel.PlannedRoute, error) {
-	if !p.turnsAvailable {
-		return plannermodel.PlannedRoute{}, domain.NewTurnRestrictionsUnavailableError()
+	convoy, err := p.PlanConvoy(number, ids, departureAt, useTraffic, closures, 1, 0)
+	if err != nil {
+		return plannermodel.PlannedRoute{}, err
 	}
-	today := time.Now().In(surgut)
-	departure := time.Date(today.Year(), today.Month(), today.Day(), 8, 0, 0, 0, surgut)
-	if departureAt != nil {
-		departure = departureAt.In(surgut)
-	}
+	return convoy.PlannedRoute, nil
+}
 
-	return p.plan(number, ids, departure, useTraffic, true, closures)
+func (p *Service) PlanConvoy(number string, ids []string, departureAt *time.Time, useTraffic bool, closures []plannermodel.Closure, buses int, intervalSeconds float64) (plannermodel.Convoy, error) {
+	if !p.turnsAvailable {
+		return plannermodel.Convoy{}, domain.NewTurnRestrictionsUnavailableError()
+	}
+	if err := validConvoy(buses, intervalSeconds); err != nil {
+		return plannermodel.Convoy{}, err
+	}
+	routes, err := p.plan(number, ids, convoyDepartures(departureAt, buses, intervalSeconds), useTraffic, true, closures)
+	if err != nil {
+		return plannermodel.Convoy{}, err
+	}
+	return plannermodel.Convoy{PlannedRoute: routes[0], Followers: routes[1:], IntervalSeconds: intervalSeconds}, nil
+}
+
+func validConvoy(buses int, intervalSeconds float64) error {
+	if buses < 1 || buses > MaxBuses {
+		return domain.NewPlanRejectedError(fmt.Sprintf("количество автобусов - от 1 до %d", MaxBuses))
+	}
+	if buses > 1 && (math.IsNaN(intervalSeconds) || intervalSeconds < 1 || intervalSeconds > MaxIntervalSeconds) {
+		return domain.NewPlanRejectedError(fmt.Sprintf("интервал между автобусами - от 1 до %d секунд", MaxIntervalSeconds))
+	}
+	return nil
+}
+
+func convoyDepartures(departureAt *time.Time, buses int, intervalSeconds float64) []time.Time {
+	today := time.Now().In(surgut)
+	first := time.Date(today.Year(), today.Month(), today.Day(), 8, 0, 0, 0, surgut)
+	if departureAt != nil {
+		first = departureAt.In(surgut)
+	}
+	departures := make([]time.Time, 0, buses)
+	for i := range buses {
+		departures = append(departures, first.Add(virtualDuration(float64(i)*intervalSeconds)))
+	}
+	return departures
 }
 
 // TurnRestrictionsAvailable — в снимке OSM есть запреты поворотов.
 func (p *Service) TurnRestrictionsAvailable() bool { return p.turnsAvailable }
 
-func (p *Service) plan(number string, ids []string, departure time.Time, useTraffic, roundTrip bool, closureRequests []plannermodel.Closure) (plannermodel.PlannedRoute, error) {
+func (p *Service) plan(number string, ids []string, departures []time.Time, useTraffic, roundTrip bool, closureRequests []plannermodel.Closure) ([]plannermodel.PlannedRoute, error) {
 	number = strings.TrimSpace(number)
 	if number == "" || len([]rune(number)) > 32 {
-		return plannermodel.PlannedRoute{}, domain.NewPlanRejectedError("укажите номер рейса длиной до 32 символов")
+		return nil, domain.NewPlanRejectedError("укажите номер рейса длиной до 32 символов")
 	}
 	if len(ids) < 2 || len(ids) > MaxStops {
-		return plannermodel.PlannedRoute{}, domain.NewPlanRejectedError(fmt.Sprintf("выберите от 2 до %d остановок", MaxStops))
+		return nil, domain.NewPlanRejectedError(fmt.Sprintf("выберите от 2 до %d остановок", MaxStops))
 	}
 	closures, err := p.roadClosures(closureRequests)
 	if err != nil {
-		return plannermodel.PlannedRoute{}, err
+		return nil, err
 	}
 	stops := make([]plannerStop, len(ids))
 	for i, id := range ids {
 		stop, found := p.lookup[id]
 		if !found {
-			return plannermodel.PlannedRoute{}, domain.NewPlanRejectedError(fmt.Sprintf("остановка №%d недоступна для проезда", i+1))
+			return nil, domain.NewPlanRejectedError(fmt.Sprintf("остановка №%d недоступна для проезда", i+1))
 		}
 		if i > 0 && id == ids[i-1] {
-			return plannermodel.PlannedRoute{}, domain.NewPlanRejectedError(fmt.Sprintf("остановки №%d и №%d совпадают", i, i+1))
+			return nil, domain.NewPlanRejectedError(fmt.Sprintf("остановки №%d и №%d совпадают", i, i+1))
 		}
 		stops[i] = stop
 	}
@@ -269,13 +307,17 @@ func (p *Service) plan(number string, ids []string, departure time.Time, useTraf
 		legs, err = p.freeLegs(stops, turnaround)
 	}
 	if err != nil {
-		return plannermodel.PlannedRoute{}, err
+		return nil, err
 	}
 	if legsSeconds(legs) <= 0 {
-		return plannermodel.PlannedRoute{}, domain.NewPlanRejectedError("остановки расположены в одной точке дороги")
+		return nil, domain.NewPlanRejectedError("остановки расположены в одной точке дороги")
 	}
-	trip := p.newTrip(number, departure, stops, legs, turnaround, useTraffic && p.traffic.Active())
-	return p.applyClosures(trip, closures), nil
+	routes := make([]plannermodel.PlannedRoute, 0, len(departures))
+	for _, departure := range departures {
+		trip := p.newTrip(number, departure, stops, legs, turnaround, useTraffic && p.traffic.Active())
+		routes = append(routes, p.applyClosures(trip, closuresAfter(closures, departure.Sub(departures[0]).Seconds())))
+	}
+	return routes, nil
 }
 
 func noPassageError(stops []plannerStop, turnaround, i int) error {

@@ -53,6 +53,26 @@ func validClosureTime(request plannermodel.Closure, i int) error {
 	return nil
 }
 
+func closuresAfter(closures []roadClosure, shiftSeconds float64) []roadClosure {
+	if shiftSeconds == 0 {
+		return closures
+	}
+	shifted := make([]roadClosure, 0, len(closures))
+	for _, closure := range closures {
+		to := closure.request.ToSeconds
+		if to != nil && *to <= shiftSeconds {
+			continue
+		}
+		closure.request.FromSeconds = max(0, closure.request.FromSeconds-shiftSeconds)
+		if to != nil {
+			moved := *to - shiftSeconds
+			closure.request.ToSeconds = &moved
+		}
+		shifted = append(shifted, closure)
+	}
+	return shifted
+}
+
 func (p *Service) applyClosures(trip tripPlan, closures []roadClosure) plannermodel.PlannedRoute {
 	applied := roadnet.ClosedRoads{}
 	for _, moment := range closureMoments(closures) {
