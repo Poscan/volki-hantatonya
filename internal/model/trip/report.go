@@ -91,4 +91,5 @@ type Analytics struct {
 	Report          Assessment       `json:"report"`
 	Telemetry       []TelemetryPoint `json:"telemetry"`
 	GPSOutages      []GPSOutage      `json:"gpsOutages"`
+	PlannedEvents   []PlannedEvent   `json:"plannedEvents"`
 }

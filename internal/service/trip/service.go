@@ -46,7 +46,11 @@ func (s *Service) Analytics(id string) (*tripmodel.Analytics, error) {
 		LastObservedAt:  at(len(trip.Samples) - 1),
 		Telemetry:       make([]tripmodel.TelemetryPoint, 0, len(trip.Samples)),
 		GPSOutages:      trip.Outages,
+		PlannedEvents:   trip.PlannedEvents,
 		Report:          tripmodel.Assessment{Report: report, Deviations: make([]tripmodel.TimedDeviation, 0, len(report.Deviations))},
+	}
+	if detail.PlannedEvents == nil {
+		detail.PlannedEvents = []tripmodel.PlannedEvent{}
 	}
 	if !trip.Partial {
 		detail.PlannedAt = &trip.StartedAt
