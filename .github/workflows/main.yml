@@ -31,3 +31,16 @@ jobs:
         run: |
           docker tag ${{ env.IMAGE_DOCKERHUB }}:latest ${{ env.IMAGE_DOCKERHUB }}:$GITHUB_RUN_NUMBER
           docker push --all-tags ${{ env.IMAGE_DOCKERHUB }}
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: 31.130.135.240
+          username: root
+          password: k+_craFfn7q#WZ
+          port: 22
+          script: |
+            set -e
+            cd /opt/hacktontemplate
+            docker compose pull
+            docker compose up -d --remove-orphans
+            docker image prune -f
