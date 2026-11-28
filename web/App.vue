@@ -25,7 +25,7 @@ const navigation = [
 			</nav>
 		</div>
 	</header>
-	<main id="page-content" class="app-content" :class="{ 'app-content--map': route.name === 'map' }" tabindex="-1">
+	<main id="page-content" class="app-content" :class="{ 'app-content--map': route.meta.fullMap }" tabindex="-1">
 		<RouterView v-slot="{ Component, route: current }">
 			<component :is="Component" :key="current.path" />
 		</RouterView>

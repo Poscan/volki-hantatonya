@@ -1,0 +1,149 @@
+.map-workspace {
+	position: relative;
+	isolation: isolate;
+	height: 100%;
+}
+
+.map-workspace__stage,
+.map-workspace__canvas {
+	position: absolute;
+	inset: 0;
+}
+
+.map-workspace__stage {
+	isolation: isolate;
+}
+
+.map-workspace__canvas.leaflet-container {
+	background: var(--hover);
+}
+
+.map-workspace__panel {
+	position: absolute;
+	z-index: 1;
+	top: 12px;
+	left: 12px;
+	display: flex;
+	flex-direction: column;
+	width: min(var(--map-panel-width, 320px), calc(100% - 64px));
+	max-height: calc(100% - 24px);
+	overflow: hidden;
+	border: 1px solid var(--line);
+	border-radius: 12px;
+	background: var(--bg);
+	box-shadow: var(--shadow);
+}
+
+.map-workspace--wide {
+	--map-panel-width: 380px;
+}
+
+.map-workspace__panel.is-collapsed {
+	width: max-content;
+	max-width: calc(100% - 64px);
+}
+
+.map-workspace__heading {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	padding: 12px 14px;
+}
+
+.map-workspace__heading h1 {
+	margin: 0;
+	font-size: 16px;
+	line-height: 1.25;
+}
+
+.map-workspace__controls {
+	min-height: 0;
+	overflow: auto;
+	overscroll-behavior: contain;
+	padding: 12px 14px;
+	border-top: 1px solid var(--line);
+}
+
+.assessment-sidebar {
+	display: grid;
+	min-width: 0;
+	gap: 12px;
+	overflow-wrap: anywhere;
+}
+
+.assessment-sidebar > p,
+.assessment-sidebar .card > p:last-child {
+	margin-bottom: 0;
+}
+
+.assessment-sidebar > .card {
+	min-width: 0;
+	padding: 12px;
+}
+
+.assessment-sidebar.trip {
+	margin: 0;
+}
+
+.assessment-sidebar select,
+.assessment-sidebar input {
+	max-width: 100%;
+}
+
+.assessment-sidebar .trip__actions > .el-button {
+	margin-left: 0;
+}
+
+.assessment-sidebar .trip-report__focus {
+	max-width: 100%;
+	height: auto;
+	white-space: normal;
+	text-align: left;
+	line-height: 1.4;
+}
+
+.assessment-map-tools {
+	margin: 0 0 12px;
+	padding-bottom: 10px;
+	border-bottom: 1px solid var(--line);
+}
+
+.assessment-map-tools summary {
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.assessment-map-tools__body {
+	display: grid;
+	gap: 8px;
+	margin-top: 8px;
+}
+
+.assessment-map-tools__body .toggle {
+	display: flex;
+	gap: 6px;
+	align-items: center;
+}
+
+.assessment-map-tools__actions time {
+	margin-left: auto;
+	color: var(--muted);
+	font-variant-numeric: tabular-nums;
+}
+
+.assessment-map-tools__actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px 14px;
+	margin-bottom: 10px;
+}
+
+.assessment-map-tools__actions > .el-button {
+	margin-left: 0;
+}
+
+@media (max-width: 740px) {
+	.map-workspace__panel { top: 8px; left: 8px; max-height: min(48%, 21rem); }
+	.map-workspace__heading, .map-workspace__controls { padding: 10px 12px; }
+}

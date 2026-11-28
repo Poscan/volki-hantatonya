@@ -66,7 +66,7 @@ function focus(event) {
 		<p v-if="reasons || finished">{{ reasons || 'Все остановки пройдены вовремя. Сходов нет.' }}</p>
 		<ul v-if="report.deviations.length">
 			<li v-for="event in report.deviations" :key="event.startIndex">
-				<ElButton link type="primary" size="small" native-type="button" @click="focus(event)">{{ deviationText(event) }}</ElButton>
+				<ElButton class="trip-report__focus" link type="primary" size="small" native-type="button" @click="focus(event)">{{ deviationText(event) }}</ElButton>
 			</li>
 		</ul>
 		<p v-if="missingGeometry">У части сходов нет сохранённой дорожной геометрии. Их параметры доступны в отчёте.</p>

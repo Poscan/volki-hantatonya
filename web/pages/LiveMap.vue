@@ -1,5 +1,8 @@
 <script setup>
 import L from 'leaflet';
+import MapWorkspace from '../components/MapWorkspace.vue';
+import { createBasemap, createCityMap, observeMapSize } from '../shared/leaflet-map.js';
+import { trafficClock, trafficColor, trafficColors, trafficLevel } from '../shared/road-traffic.js';
 import './live-map.css';
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
 
@@ -9,8 +12,7 @@ const gpsUnavailableLabel = 'GPS недоступен';
 const trafficSignalLabels = { red: 'Красный', green: 'Зелёный', yellow: 'Жёлтый' };
 
 const mapContainer = ref(null);
-const mapPanel = ref(null);
-const panelOpen = ref(true);
+const workspace = ref(null);
 const routes = shallowRef([]);
 const network = shallowRef(null);
 const routeVisibility = reactive({});
@@ -18,13 +20,20 @@ const activeRoute = ref(null);
 const showStops = ref(true);
 const showSignals = ref(true);
 const signalStatus = ref('');
+const showRoadTraffic = ref(false);
+const showBasemap = ref(false);
+const trafficTime = ref('');
+const roadTraffic = shallowRef(null);
+const roadTrafficStatus = ref('');
+const trafficLines = new Map();
+let trafficLayer, trafficRequest, trafficBucket, basemap;
 const query = ref('');
 const connection = reactive({ state: 'connecting', label: 'Подключение к симуляции…' });
 const stats = reactive({ buses: '—', moving: '—', speed: null, unavailable: 0 });
 const state = { routes: new Map(), buses: new Map(), tickMs: 1000 };
 const lifetime = new AbortController();
 const trafficSignalMarkers = [];
-let map, routeLayer, stopLayer, busLayer, trafficSignalLayer, animationFrame;
+let map, routeLayer, stopLayer, busLayer, trafficSignalLayer, animationFrame, stopObservingSize;
 let trafficSignalPhases = [], trafficSignalCycle = 0, simulationSecond = null;
 
 const filteredRoutes = computed(() => {
@@ -47,17 +56,34 @@ watch(showSignals, (visible) => {
 	}
 });
 
+watch(showBasemap, (visible) => {
+	if (!map) return;
+	if (visible) basemap.addTo(map);
+	else basemap.remove();
+});
+
+watch(showRoadTraffic, (visible) => {
+	if (!map) return;
+	if (visible) {
+		trafficLayer.addTo(map);
+		loadRoadTraffic();
+		refreshRoadTraffic(true);
+	} else {
+		trafficLayer.remove();
+	}
+});
+
 onMounted(() => {
-	map = L.map(mapContainer.value, { zoomControl: false, zoomAnimation: false }).setView([61.254, 73.396], 13);
-	L.control.zoom({ position: 'topright' }).addTo(map);
-	L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-		maxZoom: 19,
-		attribution: '&copy; участники <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-	}).addTo(map);
+	map = createCityMap(mapContainer.value);
+	basemap = createBasemap();
+	stopObservingSize = observeMapSize(map);
 	routeLayer = L.layerGroup().addTo(map);
 	stopLayer = L.layerGroup().addTo(map);
 	busLayer = L.layerGroup().addTo(map);
 	trafficSignalLayer = L.layerGroup().addTo(map);
+	const trafficPane = map.createPane('roadTraffic');
+	trafficPane.style.zIndex = '420';
+	trafficLayer = L.layerGroup();
 
 	map.on('zoomend', () => {
 		updateStopsVisibility();
@@ -72,8 +98,55 @@ onMounted(() => {
 onBeforeUnmount(() => {
 	lifetime.abort();
 	cancelAnimationFrame(animationFrame);
+	stopObservingSize?.();
 	map?.remove();
 });
+
+function loadRoadTraffic() {
+	if (roadTraffic.value || trafficRequest) return;
+	roadTrafficStatus.value = 'Загрузка…';
+	trafficRequest = fetchJSON(API + '/simulation/traffic').then((layer) => {
+		if (lifetime.signal.aborted) return;
+		roadTraffic.value = layer;
+		roadTrafficStatus.value = layer.enabled ? (layer.edges.length ? '' : 'Нет участков с профилем') : 'Учёт отключён';
+		if (!layer.enabled) return;
+		const lines = new Map();
+		for (const edge of layer.edges) {
+			const segments = lines.get(edge.profile_id) ?? [];
+			segments.push(edge.points.map(({ lat, lon }) => [lat, lon]));
+			lines.set(edge.profile_id, segments);
+		}
+		for (const profile of layer.profiles) {
+			const estimated = profile.profile_id === 'synthetic_arterial';
+			const line = L.polyline(lines.get(profile.profile_id), {
+				pane: 'roadTraffic', weight: 6, opacity: estimated ? .72 : .9,
+				dashArray: estimated ? '8 5' : undefined, className: 'road-traffic-line',
+			}).bindTooltip('', { sticky: true });
+			line.addTo(trafficLayer);
+			trafficLines.set(profile, line);
+		}
+		refreshRoadTraffic(true);
+	}).catch(() => {
+		if (!lifetime.signal.aborted) roadTrafficStatus.value = 'Не удалось загрузить слой';
+	}).finally(() => { trafficRequest = null; });
+}
+
+function refreshRoadTraffic(force = false) {
+	if (!showRoadTraffic.value || !roadTraffic.value || simulationSecond === null) return;
+	const bucket = Math.floor(simulationSecond / 30);
+	if (!force && bucket === trafficBucket) return;
+	trafficBucket = bucket;
+	const clock = trafficClock(simulationSecond);
+	trafficTime.value = clock.label;
+	for (const [profile, line] of trafficLines) {
+		const { factor, load } = trafficLevel(profile, clock, roadTraffic.value.influence);
+		line.setStyle({ color: trafficColor(factor) });
+		const label = document.createElement('span');
+		label.textContent = (profile.label || profile.profile_id) +
+			' · скорость ×' + factor.toFixed(2) + ' · расчётная загрузка ' + Math.round(load * 100) + '%';
+		line.setTooltipContent(label);
+	}
+}
 
 function setStatus(state, label) {
 	Object.assign(connection, { state, label });
@@ -190,11 +263,7 @@ function fitRoutes(entries) {
 	const bounds = L.latLngBounds([]);
 	for (const r of entries) bounds.extend(r.line.getBounds());
 	if (!bounds.isValid()) return;
-	const panel = mapPanel.value?.getBoundingClientRect();
-	const paddingTopLeft = !panelOpen.value || !panel ? [28, 28] : map.getSize().x <= 740
-		? [28, panel.height + 28]
-		: [panel.width + 28, 28];
-	map.fitBounds(bounds, { paddingTopLeft, paddingBottomRight: [28, 28], animate: false });
+	map.fitBounds(bounds, { ...workspace.value?.fitOptions(map.getSize()), animate: false });
 }
 
 function setRouteVisible(id, visible) {
@@ -280,6 +349,7 @@ function applySnapshot(snap) {
 	if (Number.isFinite(second) && second !== simulationSecond) {
 		simulationSecond = second;
 		updateTrafficSignals();
+		refreshRoadTraffic();
 	}
 	const now = performance.now();
 	const seen = new Set();
@@ -455,68 +525,74 @@ async function connect() {
 </script>
 
 <template>
-	<section class="live-map" aria-labelledby="live-map-title">
-		<div class="live-map__canvas" ref="mapContainer" role="region" aria-label="Карта Сургута с автобусами"></div>
-		<aside ref="mapPanel" class="live-map__sidebar" aria-label="Управление картой">
-			<header class="live-map__heading">
-				<h1 id="live-map-title">Карта движения</h1>
-				<ElButton size="small" native-type="button" :aria-expanded="panelOpen" aria-controls="live-map-controls"
-					:aria-label="panelOpen ? 'Свернуть панель маршрутов' : 'Развернуть панель маршрутов'" @click="panelOpen = !panelOpen">
-					{{ panelOpen ? 'Свернуть' : 'Развернуть' }}
-				</ElButton>
-			</header>
-			<div v-show="panelOpen" id="live-map-controls" class="live-map__controls">
-				<p class="status" :class="{ 'is-live': connection.state === 'live', 'is-error': connection.state === 'error' }" role="status">
-					<span class="status__dot"></span>{{ connection.label }}
-				</p>
-				<dl class="stats">
-					<div><dt>Автобусов</dt><dd>{{ stats.buses }}</dd></div>
-					<div><dt>В движении</dt><dd>{{ stats.moving }}</dd></div>
-					<div><dt>Ср. скорость</dt><dd>{{ stats.speed === null ? '—' : stats.speed + ' км/ч' }}</dd></div>
-					<div v-if="stats.unavailable" class="stats__wide"><dt>GPS недоступен</dt><dd>{{ stats.unavailable }}</dd></div>
-				</dl>
+	<MapWorkspace ref="workspace" class="live-map" title="Карта движения">
+		<template #map>
+			<div ref="mapContainer" class="map-workspace__canvas" role="region" aria-label="Карта Сургута с автобусами"></div>
+		</template>
 
-				<section class="live-map__layers" aria-labelledby="live-map-layers">
-					<h2 id="live-map-layers">Слои карты</h2>
-					<label class="toggle"><input type="checkbox" v-model="showStops">Остановки</label>
-					<label class="toggle">
-						<input type="checkbox" v-model="showSignals">
-						<span>Светофоры <span class="toggle__status">{{ signalStatus }}</span></span>
-					</label>
-					<p v-if="showSignals" class="traffic-signal-hint">Фазы симулируются. Приблизьте карту или наведите на светофор, чтобы увидеть таймер.</p>
-				</section>
+		<p class="status" :class="{ 'is-live': connection.state === 'live', 'is-error': connection.state === 'error' }" role="status">
+			<span class="status__dot"></span>{{ connection.label }}
+		</p>
+		<dl class="stats">
+			<div><dt>Автобусов</dt><dd>{{ stats.buses }}</dd></div>
+			<div><dt>В движении</dt><dd>{{ stats.moving }}</dd></div>
+			<div><dt>Ср. скорость</dt><dd>{{ stats.speed === null ? '—' : stats.speed + ' км/ч' }}</dd></div>
+			<div v-if="stats.unavailable" class="stats__wide"><dt>GPS недоступен</dt><dd>{{ stats.unavailable }}</dd></div>
+		</dl>
 
-				<section class="live-map__routes" aria-labelledby="live-map-routes">
-					<div class="live-map__route-heading">
-						<h2 id="live-map-routes">Маршруты <span v-if="routes.length">{{ routes.length }}</span></h2>
-						<ElButton link type="primary" size="small" native-type="button" :disabled="!routes.length" @click="resetRouteFocus">Общий вид</ElButton>
-					</div>
-					<label class="live-map__search">
-						<span>Поиск маршрута</span>
-						<ElInput v-model="query" type="search" placeholder="Номер или название" :disabled="!routes.length" />
-					</label>
-					<p v-if="routes.length && !filteredRoutes.length" class="live-map__empty">Маршруты не найдены</p>
-					<ul class="routes">
-						<li v-for="route in filteredRoutes" :key="route.id" class="route" :class="{ 'is-active': activeRoute === route.id, 'is-hidden': !routeVisibility[route.id] }">
-							<button type="button" class="live-map__route-focus" :aria-pressed="activeRoute === route.id" @click="setActiveRoute(activeRoute === route.id ? null : route.id)">
-								<span class="route__badge" :style="{ backgroundColor: route.color }">{{ route.number }}</span>
-								<span class="route__text">
-									<span class="route__name" :title="route.name">{{ route.name }}</span>
-									<span class="route__meta">{{ (route.length_m / 1000).toFixed(1) }} км · {{ route.stops?.length ?? 0 }} ост. · {{ route.vehicles ?? 0 }} авт.</span>
-								</span>
-							</button>
-							<input type="checkbox" :checked="routeVisibility[route.id]" :aria-label="'Показывать маршрут ' + route.number" @change="setRouteVisible(route.id, $event.target.checked)">
-						</li>
-					</ul>
-				</section>
-
-				<footer v-if="network" class="panel__footer">
-					Дорожная сеть OSM · {{ network.nodes ?? 0 }} узлов · {{ network.edges ?? 0 }} рёбер
-					<div v-if="network.osm_timestamp">Данные OSM на {{ network.osm_timestamp }}</div>
-					<div v-if="network.source">Источник: {{ network.source }}</div>
-					<div v-if="routes.some((route) => route.id.startsWith('portal-'))">Дополнительные маршруты · <a href="https://bus.admsurgut.ru/">Транспортный портал Сургута</a></div>
-				</footer>
+		<section class="live-map__layers" aria-labelledby="live-map-layers">
+			<h2 id="live-map-layers">Слои карты</h2>
+			<label class="toggle"><input type="checkbox" v-model="showBasemap">Онлайн-подложка OpenStreetMap</label>
+			<label class="toggle"><input type="checkbox" v-model="showStops">Остановки</label>
+			<label class="toggle">
+				<input type="checkbox" v-model="showSignals">
+				<span>Светофоры <span class="toggle__status">{{ signalStatus }}</span></span>
+			</label>
+			<p v-if="showSignals" class="traffic-signal-hint">Фазы симулируются. Приблизьте карту или наведите на светофор, чтобы увидеть таймер.</p>
+			<label class="toggle">
+				<input type="checkbox" v-model="showRoadTraffic">
+				<span>Дорожная загруженность <span class="toggle__status">{{ roadTrafficStatus }}</span></span>
+			</label>
+			<div v-if="showRoadTraffic && roadTraffic?.enabled && roadTraffic.edges.length" class="road-traffic-legend">
+				<p>Расчётная модель<span v-if="trafficTime"> · {{ trafficTime }} Сургут</span></p>
+				<ul aria-label="Влияние на скорость">
+					<li><i :style="{ color: trafficColors[0] }"></i>До 2%</li>
+					<li><i :style="{ color: trafficColors[1] }"></i>2–10%</li>
+					<li><i :style="{ color: trafficColors[2] }"></i>Более 10%</li>
+				</ul>
+				<p>Пунктиром показан синтетический фон на магистралях.</p>
 			</div>
-		</aside>
-	</section>
+		</section>
+
+		<section class="live-map__routes" aria-labelledby="live-map-routes">
+			<div class="live-map__route-heading">
+				<h2 id="live-map-routes">Маршруты <span v-if="routes.length">{{ routes.length }}</span></h2>
+				<ElButton link type="primary" size="small" native-type="button" :disabled="!routes.length" @click="resetRouteFocus">Общий вид</ElButton>
+			</div>
+			<label class="live-map__search">
+				<span>Поиск маршрута</span>
+				<ElInput v-model="query" type="search" placeholder="Номер или название" :disabled="!routes.length" />
+			</label>
+			<p v-if="routes.length && !filteredRoutes.length" class="live-map__empty">Маршруты не найдены</p>
+			<ul class="routes">
+				<li v-for="route in filteredRoutes" :key="route.id" class="route" :class="{ 'is-active': activeRoute === route.id, 'is-hidden': !routeVisibility[route.id] }">
+					<button type="button" class="live-map__route-focus" :aria-pressed="activeRoute === route.id" @click="setActiveRoute(activeRoute === route.id ? null : route.id)">
+						<span class="route__badge" :style="{ backgroundColor: route.color }">{{ route.number }}</span>
+						<span class="route__text">
+							<span class="route__name" :title="route.name">{{ route.name }}</span>
+							<span class="route__meta">{{ (route.length_m / 1000).toFixed(1) }} км · {{ route.stops?.length ?? 0 }} ост. · {{ route.vehicles ?? 0 }} авт.</span>
+						</span>
+					</button>
+					<input type="checkbox" :checked="routeVisibility[route.id]" :aria-label="'Показывать маршрут ' + route.number" @change="setRouteVisible(route.id, $event.target.checked)">
+				</li>
+			</ul>
+		</section>
+
+		<footer v-if="network" class="panel__footer">
+			Дорожная сеть OSM · {{ network.nodes ?? 0 }} узлов · {{ network.edges ?? 0 }} рёбер
+			<div v-if="network.osm_timestamp">Данные OSM на {{ network.osm_timestamp }}</div>
+			<div v-if="network.source">Источник: {{ network.source }}</div>
+			<div v-if="routes.some((route) => route.id.startsWith('portal-'))">Дополнительные маршруты · <a href="https://bus.admsurgut.ru/">Транспортный портал Сургута</a></div>
+		</footer>
+	</MapWorkspace>
 </template>

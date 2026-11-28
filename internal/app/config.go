@@ -7,6 +7,7 @@ import (
 	"surgut-transit/internal/service/egts"
 	"surgut-transit/internal/service/simulator"
 	"surgut-transit/internal/service/trackmatch"
+	"surgut-transit/internal/service/traffic"
 	"surgut-transit/pkg/config"
 	"surgut-transit/pkg/geo"
 	"surgut-transit/pkg/grpc/server"
@@ -22,6 +23,7 @@ type Config struct {
 	OSM           osm.Config       `yaml:"osm"`
 	Routes        RoutesConfig     `yaml:"routes"`
 	Simulation    simulator.Config `yaml:"simulation"`
+	Traffic       traffic.Config   `yaml:"traffic"`
 	EGTS          egts.Config      `yaml:"egts"`
 	Logger        logger.Config    `yaml:"logger"`
 	RunHistoryDir string           `yaml:"run_history_dir"`
@@ -67,6 +69,7 @@ func LoadConfig(path string) (*Config, error) {
 		Routes:     RoutesConfig{Source: RoutesOSM, VehiclesPerRoute: 3},
 		Simulation: simulator.Config{Tick: time.Second, SpeedFactor: 1},
 		EGTS:       egts.DefaultConfig(),
+		Traffic:    traffic.Config{Influence: 1},
 		Logger:     logger.Config{Level: "info", Format: "json"},
 	}
 
@@ -84,6 +87,14 @@ func LoadConfig(path string) (*Config, error) {
 		return nil, err
 	}
 
+	if cfg.Simulation.StartAt != "" {
+		if _, err := time.Parse(time.RFC3339Nano, cfg.Simulation.StartAt); err != nil {
+			return nil, fmt.Errorf("simulation.start_at: %w", err)
+		}
+	}
+	if err := cfg.Traffic.Validate(); err != nil {
+		return nil, err
+	}
 	if err := cfg.EGTS.Validate(); err != nil {
 		return nil, err
 	}

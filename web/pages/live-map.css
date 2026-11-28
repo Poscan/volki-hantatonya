@@ -1,19 +1,4 @@
 /* Live-map page controls and Leaflet markers. */
-.live-map {
-	position: relative;
-	isolation: isolate;
-	height: 100%;
-}
-
-.live-map__heading {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 8px;
-	padding: 12px 14px;
-}
-
-.live-map__heading h1 { margin: 0; font-size: 16px; line-height: 1.2; }
 .live-map .status {
 	display: flex;
 	align-items: center;
@@ -32,34 +17,7 @@
 .live-map .status.is-live .status__dot { background: var(--ok, #2e7d32); }
 .live-map .status.is-error .status__dot { background: var(--err, #c62828); }
 
-.live-map__canvas {
-	position: absolute;
-	inset: 0;
-	isolation: isolate;
-}
-.live-map__sidebar {
-	position: absolute;
-	z-index: 500;
-	top: 12px;
-	left: 12px;
-	display: flex;
-	flex-direction: column;
-	width: min(320px, calc(100% - 64px));
-	max-height: calc(100% - 24px);
-	overflow: hidden;
-	border: 1px solid var(--line);
-	border-radius: 12px;
-	background: var(--bg);
-	box-shadow: var(--shadow);
-}
-.live-map__controls {
-	min-height: 0;
-	overflow-y: auto;
-	overscroll-behavior: contain;
-	padding: 12px 14px;
-	border-top: 1px solid var(--line);
-}
-.live-map__sidebar h2 { margin: 0 0 8px; font-size: 16px; }
+.live-map h2 { margin: 0 0 8px; font-size: 16px; }
 
 .live-map .stats {
 	display: grid;
@@ -150,37 +108,6 @@
 	color: var(--muted, #5f6b7a);
 }
 
-@media (max-width: 740px) {
-	.live-map__sidebar { top: 8px; left: 8px; max-height: min(48%, 21rem); }
-	.live-map__heading, .live-map__controls { padding: 10px 12px; }
-}
-
-.traffic-signal-marker {
-	border: 1px solid #fff;
-	border-radius: 50%;
-	background: var(--signal-color, #8b9297);
-	box-shadow: 0 0 0 1px #202927, 0 1px 3px #0007;
-}
-.traffic-signal-marker[data-phase="red"] { --signal-color: #f05148; }
-.traffic-signal-marker[data-phase="green"] { --signal-color: #2dc674; }
-.traffic-signal-marker[data-phase="yellow"] { --signal-color: #f5c248; }
-.traffic-signal-timer {
-	position: absolute;
-	top: 50%;
-	left: 12px;
-	transform: translateY(-50%);
-	padding: 1px 4px;
-	border: 1px solid #ffffff50;
-	border-radius: 4px;
-	background: #202927;
-	color: #fff;
-	font: 600 10px/1.25 system-ui, sans-serif;
-	font-variant-numeric: tabular-nums;
-	white-space: nowrap;
-	pointer-events: none;
-}
-.traffic-signals-compact .traffic-signal-timer { display: none; }
-
 /* Автобус: круг с номером маршрута и стрелкой направления */
 .bus { position: relative; width: 30px; height: 30px; }
 
@@ -223,3 +150,30 @@
 .live-map__popup table { margin-top: 6px; border-collapse: collapse; }
 .live-map__popup td { padding: 1px 8px 1px 0; vertical-align: top; }
 .live-map__popup td:first-child { color: #6b7280; }
+
+.road-traffic-legend {
+	margin: 2px 0 8px 22px;
+	color: var(--muted);
+	font-size: .78rem;
+}
+
+.road-traffic-legend p {
+	margin: 4px 0;
+}
+
+.road-traffic-legend ul {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 8px;
+	margin: 5px 0;
+	padding: 0;
+	list-style: none;
+}
+
+.road-traffic-legend i {
+	display: inline-block;
+	width: 12px;
+	margin-right: 4px;
+	border-top: 3px solid;
+	vertical-align: middle;
+}

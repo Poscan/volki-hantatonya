@@ -76,6 +76,7 @@ func Build(g *roadnet.Graph, seed memory.RouteSeed, stops []osm.Stop, opts Optio
 		Line:           geo.NewPolyline(path.points),
 		SegmentSpeedMS: path.speeds,
 		SegmentStreet:  path.streets,
+		SegmentRoads:   path.roads,
 		Vehicles:       seed.Vehicles,
 	}
 	route.Stops = matchStops(route, stops, opts)

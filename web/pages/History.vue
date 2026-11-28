@@ -1,5 +1,5 @@
 <script setup>
-import './single-history.css';
+import './history.css';
 import { localDateTime } from '../shared/format.js';
 
 import { onMounted, onUnmounted, ref, shallowRef } from 'vue';

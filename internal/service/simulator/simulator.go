@@ -13,6 +13,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"surgut-transit/internal/model"
+	"surgut-transit/internal/service/traffic"
 )
 
 // Config — параметры эмуляции.
@@ -27,8 +28,10 @@ type Config struct {
 	// MaxSpeedKMH — потолок скорости автобуса
 	MaxSpeedKMH float64 `yaml:"max_speed_kmh"`
 	// Seed — зерно генератора: одинаковое зерно даёт одинаковые номера и движение
-	Seed          uint64 `yaml:"seed"`
-	RandomGPSGaps bool   `yaml:"random_gps_gaps"`
+	Seed          uint64           `yaml:"seed"`
+	RandomGPSGaps bool             `yaml:"random_gps_gaps"`
+	StartAt       string           `yaml:"start_at"`
+	Traffic       *traffic.Network `yaml:"-"`
 }
 
 func (c Config) withDefaults() Config {
@@ -120,6 +123,11 @@ func New(cfg Config, routes Routes, vehicles Vehicles, plateRegion string, logge
 		simNow:   time.Now(),
 	}
 
+	if cfg.StartAt != "" {
+		if start, err := time.Parse(time.RFC3339Nano, cfg.StartAt); err == nil {
+			s.simNow = start
+		}
+	}
 	if cfg.RandomGPSGaps {
 		s.gps = newGPSOutages(seed)
 	}
@@ -174,6 +182,13 @@ func (s *Simulator) Run(ctx context.Context) {
 	}
 }
 
+// Advance publishes a snapshot after one synchronous step in virtual time.
+func (s *Simulator) Advance(dt time.Duration) Snapshot {
+	s.Step(dt.Seconds())
+	s.publish(time.Now())
+	return s.CurrentSnapshot()
+}
+
 // Step продвигает эмуляцию на dt секунд времени эмуляции.
 func (s *Simulator) Step(dt float64) {
 	s.mu.Lock()
@@ -182,12 +197,11 @@ func (s *Simulator) Step(dt float64) {
 	start := s.simNow
 	s.simNow = start.Add(time.Duration(dt * float64(time.Second)))
 	for _, b := range s.buses {
-		if len(b.route.Signals) == 0 {
+		if len(b.route.Signals) == 0 && !s.cfg.Traffic.AffectsRoute(b.route.ID) {
 			s.advance(b, dt, s.simNow)
 			continue
 		}
-		// Keep checking phases at least once per simulated second, even
-		// when several simulated seconds pass between map frames.
+		// Recheck signals and segment speed limits between map frames.
 		for from := start; from.Before(s.simNow); {
 			at := from.Add(time.Second)
 			if at.After(s.simNow) {
@@ -233,7 +247,10 @@ func (s *Simulator) advance(b *bus, dt float64, at time.Time) {
 		toSignal, signalDistance = redSignalAhead(b, horizon, at)
 	}
 
-	limit := math.Min(r.SegmentSpeedMS[r.Line.Segment(b.state.Distance)]*b.temper, s.cfg.MaxSpeedKMH/3.6)
+	segment := r.Line.Segment(b.state.Distance)
+	roadLimit := math.Min(r.SegmentSpeedMS[segment]*b.temper, s.cfg.MaxSpeedKMH/3.6)
+	factor := s.cfg.Traffic.Factor(r.ID, segment, at)
+	limit := roadLimit * factor
 	// Тормозим заранее перед ближайшей остановкой или светофором.
 	toHalt := min(toStop, toSignal)
 	limit = math.Min(limit, math.Sqrt(2*brakeMS2*math.Max(0, toHalt)))
@@ -246,7 +263,11 @@ func (s *Simulator) advance(b *bus, dt float64, at time.Time) {
 		v = math.Max(limit, v-brakeMS2*2*dt)
 	}
 	// у самой остановки скорость по формуле стремится к нулю — даём доползти
-	v = math.Max(v, math.Min(1.5, toHalt/dt))
+	creep := 1.5
+	if factor < 1 {
+		creep = min(creep, roadLimit*factor)
+	}
+	v = math.Max(v, math.Min(creep, toHalt/dt))
 
 	move := v * dt
 	b.state.Status = model.VehicleMoving

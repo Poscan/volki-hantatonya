@@ -1,6 +1,7 @@
 <script setup>
-import AssessmentMap from '../components/AssessmentMap.vue';
+import AssessmentWorkspace from '../components/AssessmentWorkspace.vue';
 import TripReport from '../components/TripReport.vue';
+import './single-trip.css';
 import { useTrackMatch } from '../shared/track-match.js';
 
 import { onMounted, onUnmounted, ref, shallowRef } from 'vue';
@@ -130,62 +131,52 @@ onUnmounted(() => {
 </script>
 
 <template>
-	<div class="single-trip-page">
-		<header class="page-heading">
-			<h1>Проверка одного рейса</h1>
-		</header>
+	<AssessmentWorkspace title="Проверка одного рейса" :trip="trip" :focus="focusPoint" :match="matched" :replay-at="replayAt">
+		<section class="card single-trip-controls" aria-labelledby="single-trip-controls-title">
+			<h2 id="single-trip-controls-title">Параметры рейса</h2>
+			<form class="single-trip-form" @submit.prevent="checkTrip">
+				<label>Маршрут
+					<select v-model="routeId" required :disabled="routesLoading || !routes.length">
+						<option v-for="route in routes" :key="route.id" :value="route.id">
+							№ {{ route.number }} · {{ route.name }}
+						</option>
+					</select>
+				</label>
+				<label>Сценарий
+					<select v-model="scenario">
+						<option value="incidents">С нарушениями</option>
+						<option value="normal">По расписанию</option>
+					</select>
+				</label>
+				<label>Допуск от маршрута, м
+					<input v-model.number="threshold" type="number" min="25" max="250" required>
+				</label>
+				<ElButton type="primary" size="small" native-type="submit" :disabled="tripLoading || !routeId">
+					{{ tripLoading ? 'Проверяем рейс…' : 'Проверить рейс' }}
+				</ElButton>
+			</form>
+			<p v-if="routesLoading && !routes.length" role="status">Загружаем маршруты…</p>
+			<p v-else-if="routesError" role="alert">{{ routesError }}
+				<ElButton link type="primary" size="small" native-type="button" @click="loadRoutes">Повторить</ElButton>
+			</p>
+			<p v-else-if="!routes.length" role="status">Доступных маршрутов нет.</p>
+			<ElAlert v-if="tripError" type="error" :title="tripError" :closable="false" show-icon />
+		</section>
 
-		<div class="workspace">
-			<AssessmentMap :trip="trip" :focus="focusPoint" :match="matched" :replay-at="replayAt" />
-
-			<div class="workspace-sidebar">
-				<section class="card single-trip-controls" aria-labelledby="single-trip-controls-title">
-					<h2 id="single-trip-controls-title">Параметры рейса</h2>
-					<form class="single-trip-form" @submit.prevent="checkTrip">
-						<label>Маршрут
-							<select v-model="routeId" required :disabled="routesLoading || !routes.length">
-								<option v-for="route in routes" :key="route.id" :value="route.id">
-									№ {{ route.number }} · {{ route.name }}
-								</option>
-							</select>
-						</label>
-						<label>Сценарий
-							<select v-model="scenario">
-								<option value="incidents">С нарушениями</option>
-								<option value="normal">По расписанию</option>
-							</select>
-						</label>
-						<label>Допуск от маршрута, м
-							<input v-model.number="threshold" type="number" min="25" max="250" required>
-						</label>
-						<ElButton type="primary" size="small" native-type="submit" :disabled="tripLoading || !routeId">
-							{{ tripLoading ? 'Проверяем рейс…' : 'Проверить рейс' }}
-						</ElButton>
-					</form>
-					<p v-if="routesLoading && !routes.length" role="status">Загружаем маршруты…</p>
-					<p v-else-if="routesError" role="alert">{{ routesError }}
-						<ElButton link type="primary" size="small" native-type="button" @click="loadRoutes">Повторить</ElButton>
-					</p>
-					<p v-else-if="!routes.length" role="status">Доступных маршрутов нет.</p>
-					<ElAlert v-if="tripError" type="error" :title="tripError" :closable="false" show-icon />
-				</section>
-
-				<section v-if="trip" class="card single-trip-result" aria-labelledby="single-trip-result-title">
-					<h2 id="single-trip-result-title">Результат проверки</h2>
-					<div class="trip__actions">
-						<ElButton link type="primary" size="small" native-type="button" :disabled="trip.telemetry.length < 2" @click="toggleReplay">
-							{{ playing ? 'Остановить воспроизведение' : 'Проиграть трек' }}
-						</ElButton>
-						<ElButton link type="primary" size="small" native-type="button" :disabled="matchBusy || trip.telemetry.length < 2"
-							:aria-pressed="matchVisible" @click="toggleRoadTrack">
-							{{ matchVisible ? 'Скрыть трек по дорогам' : 'Показать трек по дорогам' }}
-						</ElButton>
-						<ElButton link type="primary" size="small" native-type="button" @click="downloadResult">Скачать JSON</ElButton>
-					</div>
-					<p v-if="matchStatus" role="status">{{ matchStatus }}</p>
-					<TripReport :trip="trip" @focus="focus" />
-				</section>
+		<section v-if="trip" class="card single-trip-result" aria-labelledby="single-trip-result-title">
+			<h2 id="single-trip-result-title">Результат проверки</h2>
+			<div class="trip__actions">
+				<ElButton link type="primary" size="small" native-type="button" :disabled="trip.telemetry.length < 2" @click="toggleReplay">
+					{{ playing ? 'Остановить воспроизведение' : 'Проиграть трек' }}
+				</ElButton>
+				<ElButton link type="primary" size="small" native-type="button" :disabled="matchBusy || trip.telemetry.length < 2"
+					:aria-pressed="matchVisible" @click="toggleRoadTrack">
+					{{ matchVisible ? 'Скрыть трек по дорогам' : 'Показать трек по дорогам' }}
+				</ElButton>
+				<ElButton link type="primary" size="small" native-type="button" @click="downloadResult">Скачать JSON</ElButton>
 			</div>
-		</div>
-	</div>
+			<p v-if="matchStatus" role="status">{{ matchStatus }}</p>
+			<TripReport :trip="trip" @focus="focus" />
+		</section>
+	</AssessmentWorkspace>
 </template>

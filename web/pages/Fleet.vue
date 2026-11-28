@@ -1,5 +1,5 @@
 <script setup>
-import AssessmentMap from '../components/AssessmentMap.vue';
+import AssessmentWorkspace from '../components/AssessmentWorkspace.vue';
 import FleetForm from '../components/FleetForm.vue';
 import TripReport from '../components/TripReport.vue';
 import { clock, tripStatuses } from '../shared/format.js';
@@ -119,50 +119,43 @@ const quick = () => launch({ params: new URLSearchParams({ speed: '600' }) });
 </script>
 
 <template>
-	<section class="fleet-page">
-		<header class="page-heading">
-			<div>
-				<h1>{{ isArchive ? 'Отчёт по прогону' : 'Потоковая проверка рейсов' }}</h1>
-				<p v-if="activeRunId && isArchive" id="trip-live-id">Прогон {{ activeRunId }}</p>
-			</div>
-			<RouterLink v-if="isArchive" class="link-btn" :to="{ name: 'history' }">Все прогоны</RouterLink>
-		</header>
-		<div class="workspace">
-			<AssessmentMap :trip="selectedTrip?.report ? selectedTrip : null" :trips="fleetTrips"
-				:simulation-at="signalTime" :focus="focusPoint" :match="matched" @select="selectTrip"/>
-			<aside class="workspace-sidebar trip">
-				<section v-if="!isArchive" class="card">
-					<ElButton type="primary" size="small" id="trip-live-quick" native-type="button" :disabled="!routes.length" @click="quick">Быстрый прогон · 3 рейса</ElButton>
-					<details id="trip-live-config" class="trip__config" :open="showConfiguration" @toggle="showConfiguration = $event.target.open">
-						<summary ref="settingsSummary">Параметры прогона</summary>
-						<p v-if="routeError" role="alert">{{ routeError }} <ElButton link type="primary" size="small" native-type="button" @click="loadRoutes">Повторить</ElButton></p>
-						<FleetForm :routes="routes" :running="running" @start="launch"/>
-					</details>
-					<button v-if="running" id="trip-live-cancel" ref="cancelControl" class="link-btn" type="button" @click="stop">Остановить прогон</button>
-				</section>
-				<ElAlert v-if="archiveError" type="error" :title="archiveError" :closable="false" show-icon />
-				<p v-if="status" id="trip-live-status" role="status">{{ status }}</p>
-				<section v-if="fleetTrips.length" id="trip-live-result" class="card">
-					<h2 v-if="!isArchive">Результаты прогона</h2>
-					<p v-if="activeRunId && !isArchive" id="trip-live-id">Прогон {{ activeRunId }}</p>
-					<progress id="trip-live-bar" :max="fleetTrips.length" :value="progress.completed" aria-label="Завершённые рейсы"></progress>
-					<p id="trip-live-progress">{{ fleetClockLabel }} · завершено {{ progress.completed }}/{{ fleetTrips.length }} · в пути {{ progress.running }} · ожидают {{ progress.waiting }}</p>
-					<p>Зачёт {{ progress.passed }} · незачёт {{ progress.completed - progress.passed }}<template v-if="progress.gpsUnavailable"> · GPS недоступен {{ progress.gpsUnavailable }}</template></p>
-					<div v-if="downloadURL" class="trip__actions">
-						<a id="trip-live-export" :href="downloadURL + 'json'" download>Скачать JSON</a>
-						<a :href="downloadURL + 'csv'" download>Скачать CSV</a>
-					</div>
-					<label>Рейс <select id="trip-live-selection" v-model="selection">
-						<option v-for="trip in fleetTrips" :key="trip.id" :value="trip.id">{{ tripLabel(trip) }}</option>
-					</select></label>
-					<div class="trip__actions">
-						<ElButton link type="primary" size="small" id="trip-live-match" native-type="button" :disabled="matchBusy || selectedTrip?.status !== 'completed' || selectedTrip.telemetry.length < 2"
-							:aria-pressed="String(matchVisible)" @click="toggleMatch">{{ matchVisible ? 'Скрыть трек по дорогам' : 'Показать трек по дорогам' }}</ElButton>
-					</div>
-					<p v-if="matchStatus" id="trip-live-match-status" role="status">{{ matchStatus }}</p>
-					<TripReport v-if="selectedTrip?.report" id="trip-live-report" :trip="selectedTrip" @focus="focus"/>
-				</section>
-			</aside>
+	<AssessmentWorkspace fleet :title="isArchive ? 'Отчёт по прогону' : 'Потоковая проверка рейсов'"
+		:trip="selectedTrip?.report ? selectedTrip : null" :trips="fleetTrips"
+		:simulation-at="signalTime" :focus="focusPoint" :match="matched" @select="selectTrip">
+		<div v-if="isArchive" class="assessment-archive">
+			<RouterLink class="link-btn" :to="{ name: 'history' }">Все прогоны</RouterLink>
+			<p v-if="activeRunId" id="trip-live-id">Прогон {{ activeRunId }}</p>
 		</div>
-	</section>
+		<section v-if="!isArchive" class="card">
+			<ElButton type="primary" size="small" id="trip-live-quick" native-type="button" :disabled="!routes.length" @click="quick">Быстрый прогон · 3 рейса</ElButton>
+			<details id="trip-live-config" class="trip__config" :open="showConfiguration" @toggle="showConfiguration = $event.target.open">
+				<summary ref="settingsSummary">Параметры прогона</summary>
+				<p v-if="routeError" role="alert">{{ routeError }} <ElButton link type="primary" size="small" native-type="button" @click="loadRoutes">Повторить</ElButton></p>
+				<FleetForm :routes="routes" :running="running" @start="launch"/>
+			</details>
+			<button v-if="running" id="trip-live-cancel" ref="cancelControl" class="link-btn" type="button" @click="stop">Остановить прогон</button>
+		</section>
+		<ElAlert v-if="archiveError" type="error" :title="archiveError" :closable="false" show-icon />
+		<p v-if="status" id="trip-live-status" role="status">{{ status }}</p>
+		<section v-if="fleetTrips.length" id="trip-live-result" class="card">
+			<h2 v-if="!isArchive">Результаты прогона</h2>
+			<p v-if="activeRunId && !isArchive" id="trip-live-id">Прогон {{ activeRunId }}</p>
+			<progress id="trip-live-bar" :max="fleetTrips.length" :value="progress.completed" aria-label="Завершённые рейсы"></progress>
+			<p id="trip-live-progress">{{ fleetClockLabel }} · завершено {{ progress.completed }}/{{ fleetTrips.length }} · в пути {{ progress.running }} · ожидают {{ progress.waiting }}</p>
+			<p>Зачёт {{ progress.passed }} · незачёт {{ progress.completed - progress.passed }}<template v-if="progress.gpsUnavailable"> · GPS недоступен {{ progress.gpsUnavailable }}</template></p>
+			<div v-if="downloadURL" class="trip__actions">
+				<a id="trip-live-export" :href="downloadURL + 'json'" download>Скачать JSON</a>
+				<a :href="downloadURL + 'csv'" download>Скачать CSV</a>
+			</div>
+			<label>Рейс <select id="trip-live-selection" v-model="selection">
+				<option v-for="trip in fleetTrips" :key="trip.id" :value="trip.id">{{ tripLabel(trip) }}</option>
+			</select></label>
+			<div class="trip__actions">
+				<ElButton link type="primary" size="small" id="trip-live-match" native-type="button" :disabled="matchBusy || selectedTrip?.status !== 'completed' || selectedTrip.telemetry.length < 2"
+					:aria-pressed="String(matchVisible)" @click="toggleMatch">{{ matchVisible ? 'Скрыть трек по дорогам' : 'Показать трек по дорогам' }}</ElButton>
+			</div>
+			<p v-if="matchStatus" id="trip-live-match-status" role="status">{{ matchStatus }}</p>
+			<TripReport v-if="selectedTrip?.report" id="trip-live-report" :trip="selectedTrip" @focus="focus"/>
+		</section>
+	</AssessmentWorkspace>
 </template>

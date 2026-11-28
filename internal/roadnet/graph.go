@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"surgut-transit/internal/model"
 	"surgut-transit/pkg/geo"
 	"surgut-transit/pkg/osm"
 )
@@ -30,12 +31,14 @@ type Edge struct {
 
 // Graph — граф улиц. Узлы индексируются плотно с 0.
 type Graph struct {
-	Points   []geo.Point
-	OSMIDs   []int64
-	Out      [][]Edge
-	WayNames []string
-	BBox     geo.BBox
-	edges    int
+	Points     []geo.Point
+	OSMIDs     []int64
+	Out        [][]Edge
+	WayNames   []string
+	WayIDs     []int64
+	WayClasses []string
+	BBox       geo.BBox
+	edges      int
 }
 
 // classes — штраф стоимости и скорость по умолчанию для класса highway.
@@ -90,6 +93,8 @@ func Build(data *osm.Data, bbox geo.BBox) (*Graph, error) {
 		}
 		wayIdx := int32(len(g.WayNames))
 		g.WayNames = append(g.WayNames, way.Tags["name"])
+		g.WayIDs = append(g.WayIDs, way.ID)
+		g.WayClasses = append(g.WayClasses, way.Tags["highway"])
 
 		for k := 1; k < len(way.Nodes); k++ {
 			a, okA := nodeIdx(way.Nodes[k-1])
@@ -316,6 +321,16 @@ func (g *Graph) Nearest(p geo.Point) (int32, float64) {
 type Step struct {
 	From int32
 	Edge Edge
+}
+
+func (g *Graph) RoadEdge(step Step) model.RoadEdge {
+	if step.Edge.Way < 0 || int(step.Edge.Way) >= len(g.WayIDs) || int(step.Edge.Way) >= len(g.WayClasses) || len(g.OSMIDs) == 0 {
+		return model.RoadEdge{}
+	}
+	return model.RoadEdge{
+		ID:      model.EdgeID{Way: g.WayIDs[step.Edge.Way], From: g.OSMIDs[step.From], To: g.OSMIDs[step.Edge.To]},
+		Highway: g.WayClasses[step.Edge.Way],
+	}
 }
 
 // ShortestPath — путь минимальной стоимости из from в to (Dijkstra).

@@ -50,7 +50,16 @@ simulation:
   dwell_max: 25s
   max_speed_kmh: 60
   seed: ${SIM_SEED:-42}
+  # RFC3339, например 2026-11-23T08:00:00+05:00
+  start_at: "${SIM_START_AT}"
   random_gps_gaps: ${SIM_RANDOM_GPS_GAPS:-true}
+
+traffic:
+  enabled: ${SIM_TRAFFIC_ENABLED:-true}
+  influence: ${SIM_TRAFFIC_INFLUENCE:-1}
+  synthetic_fallback: ${SIM_TRAFFIC_SYNTHETIC_FALLBACK:-true}
+  profiles_path: "${SIM_TRAFFIC_PROFILES:-configs/traffic/surgut-profiles.json}"
+  bindings_path: "${SIM_TRAFFIC_BINDINGS:-configs/traffic/surgut-bindings.json}"
 
 egts:
   enabled: ${EGTS_ENABLED:-false}

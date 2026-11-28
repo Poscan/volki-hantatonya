@@ -128,6 +128,7 @@ func buildOSMRoute(g *roadnet.Graph, ref string, rels []osm.Route, stops []osm.S
 		Line:           geo.NewPolyline(path.points),
 		SegmentSpeedMS: path.speeds,
 		SegmentStreet:  path.streets,
+		SegmentRoads:   path.roads,
 	}
 	route.Stops = matchStops(route, stops, opts)
 	route.Name = osmRouteName(rels)

@@ -20,12 +20,26 @@ type Route struct {
 	SegmentSpeedMS []float64
 	// SegmentStreet[i] — название улицы отрезка i (может быть пустым)
 	SegmentStreet []string
+	// SegmentRoads identifies the directed OSM edges aligned with Line.
+	SegmentRoads []RoadEdge
 	// Stops — остановки по пробегу от начала кольца, по возрастанию Distance
 	Stops []Stop
 	// Signals — проезды через светофоры в порядке пробега по кольцу.
 	Signals []SignalPass
 	// Vehicles — сколько автобусов выпускать на маршрут
 	Vehicles int
+}
+
+// EdgeID identifies a directed, adjacent pair of nodes within an OSM way.
+type EdgeID struct {
+	Way  int64 `json:"way"`
+	From int64 `json:"from"`
+	To   int64 `json:"to"`
+}
+
+type RoadEdge struct {
+	ID      EdgeID
+	Highway string
 }
 
 // Length — длина кольца, м.

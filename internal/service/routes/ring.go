@@ -3,6 +3,7 @@ package routes
 import (
 	"fmt"
 
+	"surgut-transit/internal/model"
 	"surgut-transit/internal/roadnet"
 	"surgut-transit/pkg/geo"
 )
@@ -12,6 +13,7 @@ type ring struct {
 	points  []geo.Point
 	speeds  []float64
 	streets []string
+	roads   []model.RoadEdge
 }
 
 // assembleRing соединяет узлы nodes по кругу кратчайшими путями.
@@ -46,6 +48,7 @@ func assembleRing(g *roadnet.Graph, nodes []int32, skipDetours bool) (*ring, err
 			r.points = append(r.points, g.Points[s.Edge.To])
 			r.speeds = append(r.speeds, s.Edge.SpeedMS)
 			r.streets = append(r.streets, g.WayNames[s.Edge.Way])
+			r.roads = append(r.roads, g.RoadEdge(s))
 		}
 		i = next
 	}

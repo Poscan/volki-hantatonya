@@ -22,6 +22,7 @@ import (
 	"surgut-transit/internal/service/routes"
 	"surgut-transit/internal/service/simulator"
 	"surgut-transit/internal/service/trackmatch"
+	"surgut-transit/internal/service/traffic"
 	"surgut-transit/internal/service/transit"
 	"surgut-transit/pkg/geo"
 	"surgut-transit/pkg/grpc/gateway"
@@ -124,7 +125,21 @@ func Run(ctx context.Context, cfg *Config) error {
 	}
 
 	// Эмуляция движения
-	sim := simulator.New(cfg.Simulation, routeRepo, vehicleRepo, seed.PlateRegion, log)
+	simConfig := cfg.Simulation
+	var catalog *traffic.Catalog
+	var approved map[model.EdgeID]*traffic.Profile
+	if cfg.Traffic.ProfilesPath != "" {
+		catalog, approved, err = traffic.LoadFiles(cfg.Traffic, graph)
+		if err != nil {
+			return fmt.Errorf("load traffic profiles: %w", err)
+		}
+	}
+	trafficNetwork := traffic.NewNetwork(cfg.Traffic, catalog, approved, built)
+	simConfig.Traffic = trafficNetwork
+	layer := trafficNetwork.Layer()
+	log.Info().Int("profiles", layer.ProfileCount).Int("bound_profiles", layer.BoundProfileCount).
+		Int("mapped_edges", len(layer.Edges)).Bool("enabled", layer.Enabled).Msg("Загруженность дорог")
+	sim := simulator.New(simConfig, routeRepo, vehicleRepo, seed.PlateRegion, log)
 
 	network := model.Network{
 		BBox:      cfg.OSM.BBox,
@@ -159,6 +174,7 @@ func Run(ctx context.Context, cfg *Config) error {
 				transithttp.NewTrackMatching(gpsMatcher, runs, log),
 				transithttp.NewScenarioDemo(routeRepo, graph),
 				transithttp.NewSimulationAnalytics(sim),
+				transithttp.NewRoadTraffic(trafficNetwork),
 				transithttp.NewTrafficSignals(data.TrafficSignalsLoaded, signals),
 			).
 				WithMiddlewares(gateway.DisableCORSMiddleware()),

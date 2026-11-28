@@ -1,6 +1,7 @@
 <script setup>
 import L from 'leaflet';
-import { clock, stopStatuses, wholeMeters } from '../shared/format.js';
+import { stopStatuses, wholeMeters } from '../shared/format.js';
+import { createBasemap, createCityMap, observeMapSize } from '../shared/leaflet-map.js';
 
 import { onMounted, onBeforeUnmount, ref, watch } from 'vue';
 const planColor = '#1565c0', trackColor = '#087e69', deviationColor = '#c6253b', matchedColor = '#9343b4';
@@ -119,23 +120,24 @@ const phaseLabels = { red: 'Красный', green: 'Зелёный', yellow: '�
 const props = defineProps({
 	trip: Object, trips: { type: Array, default: () => [] }, match: Object,
 	simulationAt: [Number, String], focus: Object, replayAt: Number,
+	fitOptions: { type: Function, required: true }, showSignals: Boolean, showBasemap: Boolean,
 });
 const emit = defineEmits(['select']);
 
 const canvas = ref(null);
-const showSignals = ref(true);
 const markerById = new Map();
 const requests = new AbortController();
-let map, overlay, buses, replay, signals, observer;
+let map, overlay, buses, replay, signals, basemap, stopObservingSize;
 let signalMarkers = [], phases = [], signalFetchStarted = false;
 
-function fit() {
+function fit(all = false) {
 	if (!map) return;
 	const bounds = L.latLngBounds([]);
-	for (const trip of props.trips.length ? props.trips : props.trip ? [props.trip] : []) {
-		bounds.extend(tripBounds(trip));
+	const trips = !all && props.trip ? [props.trip] : props.trips;
+	for (const trip of trips) bounds.extend(tripBounds(trip));
+	if (bounds.isValid()) {
+		map.fitBounds(bounds, { ...props.fitOptions(map.getSize()), maxZoom: 16, animate: false });
 	}
-	if (bounds.isValid()) map.fitBounds(bounds, { padding: [24, 24], maxZoom: 16, animate: false });
 }
 defineExpose({ fit });
 
@@ -223,7 +225,7 @@ async function fetchSignals() {
 function drawSignals() {
 	if (!map) return;
 	const instant = typeof props.simulationAt === 'number' ? props.simulationAt : Date.parse(props.simulationAt);
-	if (!Number.isFinite(instant) || !showSignals.value) {
+	if (!Number.isFinite(instant) || !props.showSignals) {
 		signals.remove();
 		return;
 	}
@@ -248,17 +250,14 @@ function drawSignals() {
 }
 
 onMounted(() => {
-	map = L.map(canvas.value, { zoomAnimation: false }).setView([61.254, 73.396], 13);
-	L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-		maxZoom: 19, attribution: '&copy; участники <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-	}).addTo(map);
+	map = createCityMap(canvas.value);
+	basemap = createBasemap();
+	if (props.showBasemap) basemap.addTo(map);
 	overlay = L.layerGroup().addTo(map);
 	buses = L.layerGroup().addTo(map);
 	signals = L.layerGroup();
 	replay = L.circleMarker([0, 0], { radius: 8, color: '#fff', fillColor: trackColor, fillOpacity: 1 });
-	const resize = () => map?.invalidateSize({ pan: false });
-	observer = new ResizeObserver(resize);
-	observer.observe(canvas.value);
+	stopObservingSize = observeMapSize(map);
 	const updateZoom = () => canvas.value.classList.toggle('traffic-signals-compact', map.getZoom() < 14);
 	map.on('zoomend', updateZoom);
 	updateZoom();
@@ -269,40 +268,31 @@ onMounted(() => {
 	fit();
 });
 
-watch([() => props.trip?.id, () => props.trips[0]?.id], fit, { flush: 'post' });
+watch([() => props.trip?.id, () => props.trips[0]?.id], () => fit(), { flush: 'post' });
 watch(() => [props.trip, props.trip?.telemetry.length, props.trip?.report, props.match], drawSelection, { flush: 'post' });
 watch(() => [props.trips, props.trip?.id], drawBuses, { flush: 'post' });
 watch(() => [props.trip, props.replayAt], drawReplay, { flush: 'post' });
-watch(() => [props.simulationAt, showSignals.value], drawSignals, { flush: 'post' });
+watch(() => [props.simulationAt, props.showSignals], drawSignals, { flush: 'post' });
+watch(() => props.showBasemap, (visible) => {
+	if (visible) basemap.addTo(map);
+	else basemap.remove();
+});
 watch(() => props.focus, (focus) => {
-	if (map && focus) map.setView(latLng(focus), 15, { animate: false });
+	if (!map || !focus) return;
+	const { paddingTopLeft, paddingBottomRight } = props.fitOptions(map.getSize());
+	const pan = L.point(paddingBottomRight).subtract(L.point(paddingTopLeft)).divideBy(2);
+	map.setView(latLng(focus), 15, { animate: false });
+	map.panBy(pan, { animate: false });
 });
 
 onBeforeUnmount(() => {
 	requests.abort();
-	observer?.disconnect();
+	stopObservingSize?.();
 	map?.remove();
 	map = undefined;
 });
 </script>
 
 <template>
-	<section class="map-card assessment-map">
-		<div class="map-card__toolbar">
-			<ul class="map-key" aria-label="Обозначения на карте">
-				<li><i class="map-key__plan"></i>План</li>
-				<li><i class="map-key__track"></i>GPS-трек</li>
-				<li><i class="map-key__detour"></i>Сход по дорогам</li>
-				<li v-if="match"><i class="map-key__match"></i>По дорогам (OSRM)</li>
-				<li v-if="trips.length"><i class="map-key__track map-key__point"></i>Финиш с зачётом</li>
-				<li v-if="trips.length"><i class="map-key__detour map-key__point"></i>Финиш без зачёта</li>
-			</ul>
-			<ElButton link type="primary" size="small" v-if="trip || trips.length" native-type="button" @click="fit">Показать весь маршрут</ElButton>
-		</div>
-		<div ref="canvas" class="assessment-map__canvas" aria-label="Карта проверки маршрута"></div>
-		<div v-if="simulationAt" class="map-card__footer">
-			<label class="toggle"><input v-model="showSignals" type="checkbox"> Светофоры · симуляция фаз</label>
-			<span>{{ clock(simulationAt) }}</span>
-		</div>
-	</section>
+	<div ref="canvas" class="map-workspace__canvas assessment-map__canvas" role="region" aria-label="Карта проверки маршрута"></div>
 </template>
