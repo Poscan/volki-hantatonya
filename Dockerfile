@@ -1,3 +1,11 @@
+FROM node:22-alpine AS frontend
+
+WORKDIR /build/web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
+COPY web/ ./
+RUN npm run build
+
 FROM golang:1.26.0-alpine3.22 AS builder
 
 WORKDIR /build
@@ -6,8 +14,9 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
+COPY --from=frontend /build/web/dist/ ./web/dist/
 
-# фронт из web/ встраивается в бинарник через go:embed (asset.go)
+# Готовый фронт встраивается в бинарник через go:embed.
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s" -o /build/bin/app ./cmd
 
 FROM alpine:3.22.1

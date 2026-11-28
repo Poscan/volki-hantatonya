@@ -35,6 +35,9 @@ const Name = "surgut-transit"
 // Run загружает дорожную сеть, строит маршруты, запускает эмуляцию и сервер
 // и работает до отмены ctx.
 func Run(ctx context.Context, cfg *Config) error {
+	if _, err := fs.Stat(asset.Web, asset.WebDir+"/index.html"); err != nil {
+		return fmt.Errorf("фронтенд не встроен: выполните make build или make run: %w", err)
+	}
 	log := logger.New(cfg.Logger, Name)
 	runs, err := runhistory.Open(cfg.RunHistoryDir)
 	if err != nil {

@@ -1,26 +1,28 @@
-const { createApp } = Vue;
-const { createRouter, createWebHistory, useRoute } = VueRouter;
+import { createApp } from 'vue';
+import { createRouter, createWebHistory } from 'vue-router';
+import { ElAlert, ElButton, ElInput, ElTag } from 'element-plus';
+import 'element-plus/es/components/alert/style/css';
+import 'element-plus/es/components/button/style/css';
+import 'element-plus/es/components/input/style/css';
+import 'element-plus/es/components/tag/style/css';
+import 'element-plus/theme-chalk/dark/css-vars.css';
+import 'leaflet/dist/leaflet.css';
+import App from './App.vue';
+import './style.css';
 
-const navigation = [
-	{ name: 'map', label: 'Карта' },
-	{ name: 'fleet', label: 'Массовый прогон' },
-	{ name: 'trip', label: 'Один рейс' },
-	{ name: 'history', label: 'История' },
-];
-const fleetPage = () => import('./pages/Fleet.js');
+const fleetPage = () => import('./pages/Fleet.vue');
 const router = createRouter({
-	history: createWebHistory('/app/'),
+	history: createWebHistory(import.meta.env.BASE_URL),
 	routes: [
 		{ path: '/', redirect: { name: 'map' } },
-		{ path: '/map', name: 'map', component: () => import('./pages/LiveMap.js'), meta: { title: 'Карта' } },
+		{ path: '/map', name: 'map', component: () => import('./pages/LiveMap.vue'), meta: { title: 'Карта' } },
 		{ path: '/runs', name: 'fleet', component: fleetPage, meta: { title: 'Массовый прогон' } },
-		{ path: '/trip', name: 'trip', component: () => import('./pages/SingleTrip.js'), meta: { title: 'Один рейс' } },
-		{ path: '/history', name: 'history', component: () => import('./pages/History.js'), meta: { title: 'История' } },
+		{ path: '/trip', name: 'trip', component: () => import('./pages/SingleTrip.vue'), meta: { title: 'Один рейс' } },
+		{ path: '/history', name: 'history', component: () => import('./pages/History.vue'), meta: { title: 'История' } },
 		{ path: '/history/:runId', name: 'archive', component: fleetPage, props: true,
 			meta: { title: 'Сохранённый прогон', section: 'history' } },
-		{ path: '/:pathMatch(.*)*', name: 'not-found', meta: { title: 'Страница не найдена' }, component: {
-			template: '<section class="card"><h1>Страница не найдена</h1><RouterLink :to="{ name: \'map\' }">Открыть карту</RouterLink></section>',
-		} },
+		{ path: '/:pathMatch(.*)*', name: 'not-found', component: () => import('./pages/NotFound.vue'),
+			meta: { title: 'Страница не найдена' } },
 	],
 	scrollBehavior(_to, _from, saved) {
 		return saved ?? { top: 0 };
@@ -31,29 +33,17 @@ router.afterEach((route) => {
 	document.title = route.meta.title + ' · Автобусы Сургута';
 });
 
-const app = createApp({
-	setup() {
-		return { navigation, route: useRoute() };
-	},
-	template: `
-		<a class="skip-nav" href="#page-content">К содержанию</a>
-		<header class="app-header">
-			<div class="app-header__inner">
-				<RouterLink class="app-brand" :to="{ name: 'map' }">Автобусы Сургута</RouterLink>
-				<nav class="app-nav" aria-label="Разделы приложения">
-					<RouterLink v-for="item in navigation" :key="item.name" :to="{ name: item.name }"
-						:class="{ 'is-active': (route.meta.section ?? route.name) === item.name }"
-						:aria-current="(route.meta.section ?? route.name) === item.name ? 'page' : undefined">
-						{{ item.label }}
-					</RouterLink>
-				</nav>
-			</div>
-		</header>
-		<main id="page-content" class="app-content" tabindex="-1">
-			<RouterView v-slot="{ Component, route }"><component :is="Component" :key="route.path" /></RouterView>
-		</main>
-	`,
-});
+const app = createApp(App);
+const colorScheme = window.matchMedia('(prefers-color-scheme: dark)');
+function syncColorScheme() {
+	document.documentElement.classList.toggle('dark', colorScheme.matches);
+}
+syncColorScheme();
+colorScheme.addEventListener('change', syncColorScheme);
 
+app.component('ElAlert', ElAlert);
+app.component('ElButton', ElButton);
+app.component('ElInput', ElInput);
+app.component('ElTag', ElTag);
 app.use(router);
 router.isReady().then(() => app.mount('#app'));

@@ -1,5 +1,8 @@
 /bin/
 /temp/
+/web/node_modules/
+/web/dist/*
+!/web/dist/.gitkeep
 # кэш дорожной сети OSM, выгружается при первом запуске
 /data/
 .claude/launch.json

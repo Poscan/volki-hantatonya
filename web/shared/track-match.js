@@ -1,4 +1,4 @@
-const { computed, onScopeDispose, ref, toRaw, watch } = Vue;
+import { computed, onScopeDispose, ref, toRaw, watch } from 'vue';
 
 const results = new WeakMap();
 const matchMessages = {

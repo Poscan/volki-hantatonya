@@ -44,14 +44,22 @@ help:
 init: install-tools generate tidy
 	@echo "✅ Инициализация завершена"
 
-## build: Сборка бинарника (фронт из web/ встраивается через go:embed)
-build:
+## frontend: Собрать интерфейс Vue для встраивания в Go
+.PHONY: frontend
+frontend: web/node_modules/.package-lock.json
+	@npm --prefix web run build
+
+web/node_modules/.package-lock.json: web/package.json web/package-lock.json
+	@npm --prefix web ci
+
+## build: Собрать интерфейс и встроить его в бинарник Go
+build: frontend
 	@mkdir -p bin
 	@go build -o bin/$(BINARY_NAME) ./cmd
 	@echo "✅ Собрано: bin/$(BINARY_NAME)"
 
 ## run: Запуск; при первом старте дороги Сургута выгружаются из Overpass в data/
-run:
+run: frontend
 	@go run ./cmd -config configs/config.dev.yml
 
 ## start: Полный запуск с нуля: проверка protoc, плагины и сторонние proto (если их нет), генерация, зависимости, тесты, сборка и старт
@@ -94,6 +102,7 @@ tidy:
 ## clean: Удаление сборки и сгенерированного кода
 clean:
 	@rm -rf bin/ $(GENERATED_DIR)
+	@rm -rf web/dist/.vite web/dist/assets web/dist/index.html
 
 # ============================================
 # Генерация кода
