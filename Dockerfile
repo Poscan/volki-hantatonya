@@ -1,11 +1,22 @@
+# ---------- frontend ----------
 FROM node:22-alpine AS frontend
 
 WORKDIR /build/web
-COPY web/package.json web/package-lock.json ./
-RUN npm ci
-COPY web/ ./
-RUN npm run build
 
+# 1. Зависимости отдельным слоем (кешируется по package-lock.json)
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+
+# 2. Исходники — этот слой инвалидируется при любом изменении в web/
+COPY web/ ./
+
+# 3. Принудительно чистим возможный старый dist и собираем заново
+RUN rm -rf dist build out .vite && \
+    npm run build && \
+    echo "--- dist contents ---" && \
+    find dist -maxdepth 2 -type f | sort | head -50
+
+# ---------- backend ----------
 FROM golang:1.26.0-alpine3.22 AS builder
 
 WORKDIR /build
@@ -14,11 +25,17 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
+
+# Копируем свежий dist ПОВЕРХ того, что могло попасть из COPY . .
+# (на случай, если .dockerignore не исключает web/dist)
 COPY --from=frontend /build/web/dist/ ./web/dist/
 
-# Готовый фронт встраивается в бинарник через go:embed.
-RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s" -o /build/bin/app ./cmd
+# Убеждаемся, что go:embed видит именно свежий dist
+RUN echo "--- web/dist in builder ---" && \
+    find ./web/dist -maxdepth 2 -type f | sort | head -50 && \
+    CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-w -s" -o /build/bin/app ./cmd
 
+# ---------- runtime ----------
 FROM alpine:3.22.1
 
 RUN apk add --no-cache ca-certificates tzdata && \
@@ -30,7 +47,6 @@ WORKDIR /app
 COPY --from=builder /build/bin/app /app/app
 COPY --from=builder /build/configs/ /app/configs/
 
-# кэш дорожной сети OSM: смонтируйте том, чтобы не выгружать дороги при каждом старте
 RUN mkdir -p /app/data && chown -R appuser:appuser /app/data
 VOLUME /app/data
 
