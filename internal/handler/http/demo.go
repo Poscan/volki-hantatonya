@@ -10,9 +10,11 @@ import (
 	"time"
 
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
+	"github.com/rs/zerolog"
 	"google.golang.org/grpc"
 
 	"surgut-transit/internal/model"
+	"surgut-transit/internal/repository/runhistory"
 	"surgut-transit/internal/service/assessment"
 )
 
@@ -23,12 +25,17 @@ type routes interface {
 
 type Demo struct {
 	routes routes
+	runs   *runhistory.Store
+	log    *zerolog.Logger
 	start  time.Time
 }
 
-func NewDemo(routes routes) *Demo {
+func NewDemo(routes routes, runs *runhistory.Store, log *zerolog.Logger) *Demo {
 	now := time.Now().In(surgut)
-	return &Demo{routes: routes, start: time.Date(now.Year(), now.Month(), now.Day(), 8, 0, 0, 0, now.Location())}
+	return &Demo{
+		routes: routes, runs: runs, log: log,
+		start: time.Date(now.Year(), now.Month(), now.Day(), 8, 0, 0, 0, now.Location()),
+	}
 }
 
 var surgut = time.FixedZone("Сургут", 5*60*60)
@@ -41,7 +48,10 @@ func (d *Demo) RegisterGateway(_ context.Context, mux *runtime.ServeMux, _ strin
 	if err := mux.HandlePath(http.MethodGet, "/api/v1/demo/trip", d.serve); err != nil {
 		return err
 	}
-	return mux.HandlePath(http.MethodGet, "/api/v1/demo/trips/stream", d.stream)
+	if err := mux.HandlePath(http.MethodGet, "/api/v1/demo/trips/stream", d.stream); err != nil {
+		return err
+	}
+	return d.registerRunExports(mux)
 }
 
 func (d *Demo) serve(w http.ResponseWriter, r *http.Request, _ map[string]string) {
@@ -91,10 +101,27 @@ func (d *Demo) stream(w http.ResponseWriter, r *http.Request, _ map[string]strin
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for at := config.startAt; ; at = at.Add(interval * time.Duration(config.speed)) {
+		if r.Context().Err() != nil {
+			return
+		}
 		frame := demo.Advance(at)
 		data, err := json.Marshal(frame)
 		if err != nil {
 			return
+		}
+		if frame.Done {
+			if r.Context().Err() != nil {
+				return
+			}
+			result, ok := demo.Result()
+			if !ok {
+				d.log.Error().Str("run_id", frame.RunID).Msg("Не удалось собрать результат прогона")
+				return
+			}
+			if err := d.runs.Save(result.Archive(config.startAt, frame.At, time.Now())); err != nil {
+				d.log.Error().Err(err).Str("run_id", frame.RunID).Msg("Не удалось сохранить прогон")
+				return
+			}
 		}
 		if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
 			return

@@ -15,12 +15,13 @@ import (
 // Config — конфиг сервиса.
 type Config struct {
 	// Env — окружение (dev / prod); в prod Swagger не публикуется
-	Env        string           `yaml:"env"`
-	Server     server.Config    `yaml:"server"`
-	OSM        osm.Config       `yaml:"osm"`
-	Routes     RoutesConfig     `yaml:"routes"`
-	Simulation simulator.Config `yaml:"simulation"`
-	Logger     logger.Config    `yaml:"logger"`
+	Env           string           `yaml:"env"`
+	Server        server.Config    `yaml:"server"`
+	OSM           osm.Config       `yaml:"osm"`
+	Routes        RoutesConfig     `yaml:"routes"`
+	Simulation    simulator.Config `yaml:"simulation"`
+	Logger        logger.Config    `yaml:"logger"`
+	RunHistoryDir string           `yaml:"run_history_dir"`
 }
 
 // Источники маршрутов.

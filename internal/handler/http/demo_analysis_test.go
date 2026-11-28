@@ -7,9 +7,11 @@ import (
 	"testing"
 
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
+	"github.com/rs/zerolog"
 
 	"surgut-transit/internal/model"
 	"surgut-transit/internal/repository/memory"
+	"surgut-transit/internal/repository/runhistory"
 	"surgut-transit/internal/service/assessment"
 	"surgut-transit/pkg/geo"
 )
@@ -22,8 +24,13 @@ func TestDemoTripGatewayReturnsRawTelemetryAndGPSGaps(t *testing.T) {
 	})
 	routes := memory.NewRouteRepository()
 	routes.Save(&model.Route{ID: "42", Line: line})
+	store, err := runhistory.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := zerolog.Nop()
 	mux := runtime.NewServeMux()
-	if err := NewDemo(routes).RegisterGateway(t.Context(), mux, "", nil); err != nil {
+	if err := NewDemo(routes, store, &log).RegisterGateway(t.Context(), mux, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	recorder := httptest.NewRecorder()

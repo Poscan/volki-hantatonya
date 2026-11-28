@@ -12,8 +12,10 @@ import (
 	"time"
 
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
+	"github.com/rs/zerolog"
 
 	"surgut-transit/internal/model"
+	"surgut-transit/internal/repository/runhistory"
 	"surgut-transit/internal/service/assessment"
 	"surgut-transit/pkg/geo"
 )
@@ -37,8 +39,13 @@ func TestStreamAcceptance(t *testing.T) {
 		{Lat: 61.26, Lon: 73.37}, {Lat: 61.26, Lon: 73.35},
 		{Lat: 61.25, Lon: 73.35},
 	})
+	store, err := runhistory.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := zerolog.Nop()
 	mux := runtime.NewServeMux()
-	demo := NewDemo(acceptanceRoutes{route: &model.Route{ID: "42", Number: "42", Line: line}})
+	demo := NewDemo(acceptanceRoutes{route: &model.Route{ID: "42", Number: "42", Line: line}}, store, &log)
 	if err := demo.RegisterGateway(context.Background(), mux, "", nil); err != nil {
 		t.Fatal(err)
 	}

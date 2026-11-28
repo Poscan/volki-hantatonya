@@ -22,7 +22,7 @@ type FleetResult struct {
 // NewFleetRun assigns one trip per departure, cycling through the given routes
 // in order. Every third bus, starting with the second, receives incidents.
 func NewFleetRun(routes []*model.Route, departures []time.Time) *LiveDemo {
-	run := &LiveDemo{runID: "run-" + rand.Text(), trips: make([]replayTrip, 0, len(departures))}
+	run := &LiveDemo{runID: rand.Text(), trips: make([]replayTrip, 0, len(departures))}
 	if len(routes) == 0 {
 		return run
 	}

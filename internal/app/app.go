@@ -16,6 +16,7 @@ import (
 	transithttp "surgut-transit/internal/handler/http"
 	"surgut-transit/internal/model"
 	"surgut-transit/internal/repository/memory"
+	"surgut-transit/internal/repository/runhistory"
 	"surgut-transit/internal/roadnet"
 	"surgut-transit/internal/service/routes"
 	"surgut-transit/internal/service/simulator"
@@ -32,6 +33,10 @@ const Name = "surgut-transit"
 // и работает до отмены ctx.
 func Run(ctx context.Context, cfg *Config) error {
 	log := logger.New(cfg.Logger, Name)
+	runs, err := runhistory.Open(cfg.RunHistoryDir)
+	if err != nil {
+		return fmt.Errorf("open run history: %w", err)
+	}
 
 	// Дорожная сеть OSM: из кэша или из Overpass
 	data, err := osm.Load(ctx, cfg.OSM, log)
@@ -125,7 +130,7 @@ func Run(ctx context.Context, cfg *Config) error {
 		AddServices(
 			gateway.NewPrefixGateway("/api",
 				transitgrpc.NewTransitHandler(transitSvc),
-				transithttp.NewDemo(routeRepo),
+				transithttp.NewDemo(routeRepo, runs, log),
 				transithttp.NewScenarioDemo(routeRepo, graph),
 			).
 				WithMiddlewares(gateway.DisableCORSMiddleware()),

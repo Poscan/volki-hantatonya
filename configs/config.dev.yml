@@ -1,5 +1,7 @@
 env: dev
 
+run_history_dir: ${RUN_HISTORY_DIR:-data/demo-runs}
+
 server:
   host: ${SERVER_HOST:-0.0.0.0}
   # gRPC и REST (gRPC-Gateway) на одном порту
