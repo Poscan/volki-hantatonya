@@ -30,7 +30,7 @@ func TestDemoTripGatewayReturnsRawTelemetryAndGPSGaps(t *testing.T) {
 	}
 	log := zerolog.Nop()
 	mux := runtime.NewServeMux()
-	if err := NewDemo(routes, store, &log).RegisterGateway(t.Context(), mux, "", nil); err != nil {
+	if err := NewDemo(routes, store, &log, nil).RegisterGateway(t.Context(), mux, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	recorder := httptest.NewRecorder()

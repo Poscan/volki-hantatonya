@@ -24,6 +24,10 @@ func (d *Demo) fleetConfig(rawQuery string) (fleetConfig, error) {
 	if err != nil {
 		return fleetConfig{}, fmt.Errorf("Некорректные параметры запроса")
 	}
+	return d.fleetOptions(query)
+}
+
+func (d *Demo) fleetOptions(query url.Values) (fleetConfig, error) {
 	speed, err := fleetInt(query, "speed", 120, 1, 1000)
 	if err != nil {
 		return fleetConfig{}, err

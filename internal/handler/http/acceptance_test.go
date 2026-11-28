@@ -45,7 +45,7 @@ func TestStreamAcceptance(t *testing.T) {
 	}
 	log := zerolog.Nop()
 	mux := runtime.NewServeMux()
-	demo := NewDemo(acceptanceRoutes{route: &model.Route{ID: "42", Number: "42", Line: line}}, store, &log)
+	demo := NewDemo(acceptanceRoutes{route: &model.Route{ID: "42", Number: "42", Line: line}}, store, &log, nil)
 	if err := demo.RegisterGateway(context.Background(), mux, "", nil); err != nil {
 		t.Fatal(err)
 	}

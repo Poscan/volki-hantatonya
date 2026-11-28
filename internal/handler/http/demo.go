@@ -15,6 +15,7 @@ import (
 
 	"surgut-transit/internal/model"
 	"surgut-transit/internal/repository/runhistory"
+	"surgut-transit/internal/roadnet"
 	"surgut-transit/internal/service/assessment"
 )
 
@@ -25,15 +26,16 @@ type routes interface {
 
 type Demo struct {
 	routes routes
+	graph  *roadnet.Graph
 	runs   *runhistory.Store
 	log    *zerolog.Logger
 	start  time.Time
 }
 
-func NewDemo(routes routes, runs *runhistory.Store, log *zerolog.Logger) *Demo {
+func NewDemo(routes routes, runs *runhistory.Store, log *zerolog.Logger, graph *roadnet.Graph) *Demo {
 	now := time.Now().In(surgut)
 	return &Demo{
-		routes: routes, runs: runs, log: log,
+		routes: routes, graph: graph, runs: runs, log: log,
 		start: time.Date(now.Year(), now.Month(), now.Day(), 8, 0, 0, 0, now.Location()),
 	}
 }
@@ -49,6 +51,9 @@ func (d *Demo) RegisterGateway(_ context.Context, mux *runtime.ServeMux, _ strin
 		return err
 	}
 	if err := mux.HandlePath(http.MethodGet, "/api/v1/demo/trips/stream", d.stream); err != nil {
+		return err
+	}
+	if err := mux.HandlePath(http.MethodPost, "/api/v1/demo/trips/stream", d.streamScenario); err != nil {
 		return err
 	}
 	return d.registerRunExports(mux)
@@ -92,7 +97,10 @@ func (d *Demo) stream(w http.ResponseWriter, r *http.Request, _ map[string]strin
 		http.Error(w, "Нет маршрутов для симуляции", http.StatusNotFound)
 		return
 	}
-	demo := assessment.NewFleetRun(config.routes, config.departures)
+	d.serveFleet(w, r, config, assessment.NewFleetRun(config.routes, config.departures))
+}
+
+func (d *Demo) serveFleet(w http.ResponseWriter, r *http.Request, config fleetConfig, demo *assessment.LiveDemo) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Accel-Buffering", "no")

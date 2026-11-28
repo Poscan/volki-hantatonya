@@ -3,9 +3,11 @@ package assessment
 import (
 	"crypto/rand"
 	"fmt"
+	"slices"
 	"time"
 
 	"surgut-transit/internal/model"
+	"surgut-transit/internal/roadnet"
 )
 
 const MaxFleetBuses = 100
@@ -34,8 +36,8 @@ func NewFleetRun(routes []*model.Route, departures []time.Time) *LiveDemo {
 		}
 		checkpoints, samples, labels := generateTrip(route, scenario, departure)
 		plan := TripPlan{
-			ID:          fmt.Sprintf("%s-trip-%03d", run.runID, i+1),
-			VehicleID:   fmt.Sprintf("%s-bus-%03d", run.runID, i+1),
+			ID:          run.tripID(i),
+			VehicleID:   run.vehicleID(i),
 			RouteID:     route.ID,
 			RouteNumber: route.Number,
 			Scenario:    scenario,
@@ -43,16 +45,60 @@ func NewFleetRun(routes []*model.Route, departures []time.Time) *LiveDemo {
 			Path:        route.Line.Points,
 			Checkpoints: checkpoints,
 		}
-		run.trips = append(run.trips, replayTrip{
-			plan: plan, samples: samples, labels: labels,
-			analyzer: newAnalyzer(route.Line, route.SegmentStreet, checkpoints, DefaultRules()),
-		})
-		last := samples[len(samples)-1].At
-		if last.After(run.completedAt) {
-			run.completedAt = last
-		}
+		run.addTrip(route, plan, samples, labels, DefaultRules())
 	}
 	return run
+}
+
+// NewScenarioFleetRun prepares all trips before playback. Events are indexed
+// in departure-list order, as are the emitted plans.
+func NewScenarioFleetRun(routes []*model.Route, departures []time.Time, graph *roadnet.Graph, events [][]ScenarioEvent, seed uint64, rules Rules) (*LiveDemo, error) {
+	if err := rules.Validate(); err != nil {
+		return nil, fmt.Errorf("некорректные правила зачёта: %w", err)
+	}
+	if len(routes) == 0 || len(departures) == 0 || len(events) != len(departures) {
+		return nil, fmt.Errorf("нужны маршруты и список событий для каждого рейса")
+	}
+	run := &LiveDemo{runID: rand.Text(), trips: make([]replayTrip, 0, len(departures))}
+	for i, departure := range departures {
+		route := routes[i%len(routes)]
+		cfg := ScenarioConfig{
+			TripID: run.tripID(i), VehicleID: run.vehicleID(i),
+			PlannedAt: departure, Seed: seed + uint64(i), Events: events[i],
+		}
+		// Keep the default physical excursion independent of the detector rules.
+		trip, err := generateScenario(route, graph, cfg, DemoThresholdM)
+		if err != nil {
+			return nil, fmt.Errorf("рейс %d, маршрут %s: %w", i+1, route.ID, err)
+		}
+		labels := make([]Event, 0, len(trip.Injected)+len(trip.expectedStops))
+		for _, label := range trip.Injected {
+			labels = append(labels, label.Event)
+		}
+		labels = append(labels, trip.expectedStops...)
+		slices.SortStableFunc(labels, func(a, b Event) int { return a.From.Compare(b.From) })
+		run.addTrip(route, trip.TripPlan, trip.Telemetry, labels, rules)
+	}
+	return run, nil
+}
+
+func (d *LiveDemo) tripID(i int) string {
+	return fmt.Sprintf("%s-trip-%03d", d.runID, i+1)
+}
+
+func (d *LiveDemo) vehicleID(i int) string {
+	return fmt.Sprintf("%s-bus-%03d", d.runID, i+1)
+}
+
+func (d *LiveDemo) addTrip(route *model.Route, plan TripPlan, samples []Sample, labels []Event, rules Rules) {
+	d.trips = append(d.trips, replayTrip{
+		plan: plan, samples: samples, labels: labels,
+		analyzer: newAnalyzer(route.Line, route.SegmentStreet, plan.Checkpoints, rules),
+	})
+	last := samples[len(samples)-1].At
+	if len(d.trips) == 1 || last.After(d.completedAt) {
+		d.completedAt = last
+	}
 }
 
 // Result is available after Advance emits Done. The returned data is read-only.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"time"
@@ -30,12 +31,27 @@ func (d *ScenarioDemo) RegisterGateway(_ context.Context, mux *runtime.ServeMux,
 	return mux.HandlePath(http.MethodPost, "/api/v1/demo/trip/scenario", d.serve)
 }
 
-type scenarioEventRequest struct {
-	TripID          string  `json:"tripId"`
+type scenarioActionRequest struct {
 	Kind            string  `json:"kind"`
 	AtSeconds       int64   `json:"atSeconds"`
 	DurationSeconds int64   `json:"durationSeconds"`
 	Intensity       float64 `json:"intensity"`
+}
+
+func (a scenarioActionRequest) event() (assessment.ScenarioEvent, error) {
+	limit := int64(assessment.MaxScenarioTime / time.Second)
+	if a.AtSeconds < 0 || a.AtSeconds > limit || a.DurationSeconds < 0 || a.DurationSeconds > limit {
+		return assessment.ScenarioEvent{}, fmt.Errorf("момент и длительность должны быть в пределах суток")
+	}
+	return assessment.ScenarioEvent{
+		Kind: a.Kind, At: time.Duration(a.AtSeconds) * time.Second,
+		Duration: time.Duration(a.DurationSeconds) * time.Second, Intensity: a.Intensity,
+	}, nil
+}
+
+type scenarioEventRequest struct {
+	TripID string `json:"tripId"`
+	scenarioActionRequest
 }
 
 type scenarioRequest struct {
@@ -49,11 +65,8 @@ type scenarioRequest struct {
 }
 
 func (d *ScenarioDemo) serve(w http.ResponseWriter, r *http.Request, _ map[string]string) {
-	const maxBodyBytes = 64 << 10
-	body := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
-	body.DisallowUnknownFields()
-	var req scenarioRequest
-	if err := body.Decode(&req); err != nil || body.Decode(new(json.RawMessage)) != io.EOF {
+	var req *scenarioRequest
+	if !decodeScenarioRequest(w, r, &req) || req == nil {
 		http.Error(w, "Ожидается один JSON-объект сценария размером до 64 КиБ", http.StatusBadRequest)
 		return
 	}
@@ -71,16 +84,14 @@ func (d *ScenarioDemo) serve(w http.ResponseWriter, r *http.Request, _ map[strin
 		TripID: req.TripID, VehicleID: req.VehicleID, PlannedAt: req.PlannedAt, Seed: req.Seed,
 		Events: make([]assessment.ScenarioEvent, 0, len(req.Events)),
 	}
-	limit := int64(assessment.MaxScenarioTime / time.Second)
-	for _, event := range req.Events {
-		if event.AtSeconds < 0 || event.AtSeconds > limit || event.DurationSeconds < 0 || event.DurationSeconds > limit {
-			http.Error(w, "Момент и длительность должны быть в пределах суток", http.StatusBadRequest)
+	for _, action := range req.Events {
+		event, err := action.event()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		cfg.Events = append(cfg.Events, assessment.ScenarioEvent{
-			TripID: event.TripID, Kind: event.Kind, At: time.Duration(event.AtSeconds) * time.Second,
-			Duration: time.Duration(event.DurationSeconds) * time.Second, Intensity: event.Intensity,
-		})
+		event.TripID = action.TripID
+		cfg.Events = append(cfg.Events, event)
 	}
 	threshold := float64(assessment.DemoThresholdM)
 	if req.ThresholdM != nil {
@@ -98,4 +109,11 @@ func (d *ScenarioDemo) serve(w http.ResponseWriter, r *http.Request, _ map[strin
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(trip)
+}
+
+func decodeScenarioRequest(w http.ResponseWriter, r *http.Request, dst any) bool {
+	const maxBodyBytes = 64 << 10
+	body := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	body.DisallowUnknownFields()
+	return body.Decode(dst) == nil && body.Decode(new(json.RawMessage)) == io.EOF
 }

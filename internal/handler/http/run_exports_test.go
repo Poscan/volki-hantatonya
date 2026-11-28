@@ -51,7 +51,7 @@ func TestRunExportsThroughGateway(t *testing.T) {
 		}
 		log := zerolog.Nop()
 		mux := server.NewGatewayMux()
-		handler := gateway.NewPrefixGateway("/api", NewDemo(routeRepo, store, &log))
+		handler := gateway.NewPrefixGateway("/api", NewDemo(routeRepo, store, &log, nil))
 		if err := handler.RegisterGateway(t.Context(), mux, "", nil); err != nil {
 			t.Fatal(err)
 		}
@@ -225,7 +225,7 @@ func TestRunExportsHistoricalDeviation(t *testing.T) {
 	}
 	log := zerolog.Nop()
 	mux := server.NewGatewayMux()
-	if err := NewDemo(memory.NewRouteRepository(), store, &log).RegisterGateway(t.Context(), mux, "", nil); err != nil {
+	if err := NewDemo(memory.NewRouteRepository(), store, &log, nil).RegisterGateway(t.Context(), mux, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(mux)

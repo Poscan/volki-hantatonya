@@ -130,7 +130,7 @@ func Run(ctx context.Context, cfg *Config) error {
 		AddServices(
 			gateway.NewPrefixGateway("/api",
 				transitgrpc.NewTransitHandler(transitSvc),
-				transithttp.NewDemo(routeRepo, runs, log),
+				transithttp.NewDemo(routeRepo, runs, log, graph),
 				transithttp.NewScenarioDemo(routeRepo, graph),
 			).
 				WithMiddlewares(gateway.DisableCORSMiddleware()),
