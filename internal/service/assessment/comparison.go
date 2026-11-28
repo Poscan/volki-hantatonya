@@ -1,5 +1,15 @@
 package assessment
 
+import "time"
+
+const (
+	EarlyArrivalKind = "early_arrival"
+	LateArrivalKind  = "late_arrival"
+	MissedStopKind   = "missed_stop"
+
+	ScheduleMatchTolerance = 10 * time.Second
+)
+
 type TripEvent struct {
 	TripID string `json:"tripId"`
 	Event
@@ -17,28 +27,36 @@ type Comparison struct {
 	FalsePositives []TripEvent  `json:"falsePositives"`
 }
 
-// compareDeviations scores only route deviations. A pair is eligible when both
-// trip IDs and kinds agree and the closed intervals overlap. Augmenting paths
-// maximize the number of pairs, with candidates visited in input order.
-func compareDeviations(detected, labels []TripEvent) Comparison {
+// CompareEvents finds the maximum number of one-to-one pairs. Candidates
+// with the same trip and kind are visited in input order.
+func CompareEvents(detected, labels []TripEvent) Comparison {
 	result := Comparison{
-		Kinds: []string{deviationKind}, Matches: []EventMatch{},
-		Missed: []TripEvent{}, FalsePositives: []TripEvent{},
+		Kinds:   []string{deviationKind, EarlyArrivalKind, LateArrivalKind, MissedStopKind},
+		Matches: []EventMatch{}, Missed: []TripEvent{}, FalsePositives: []TripEvent{},
 	}
+	type eventKey struct {
+		tripID string
+		kind   string
+	}
+	candidates := make(map[eventKey][]int)
 	owners := make([]int, len(labels))
-	for i := range owners {
-		owners[i] = -1
+	for j, label := range labels {
+		owners[j] = -1
+		if scoredKind(label.Kind) {
+			key := eventKey{label.TripID, label.Kind}
+			candidates[key] = append(candidates[key], j)
+		}
 	}
-	var assign func(int, []bool) bool
-	assign = func(i int, seen []bool) bool {
+	seen := make([]int, len(labels))
+	var assign func(int, []int, int) bool
+	assign = func(i int, group []int, attempt int) bool {
 		event := detected[i]
-		for j, label := range labels {
-			if seen[j] || event.TripID != label.TripID || event.Kind != label.Kind ||
-				event.To.Before(label.From) || label.To.Before(event.From) {
+		for _, j := range group {
+			if seen[j] == attempt || !matchesEvent(event.Event, labels[j].Event) {
 				continue
 			}
-			seen[j] = true
-			if owners[j] < 0 || assign(owners[j], seen) {
+			seen[j] = attempt
+			if owners[j] < 0 || assign(owners[j], group, attempt) {
 				owners[j] = i
 				return true
 			}
@@ -46,7 +64,7 @@ func compareDeviations(detected, labels []TripEvent) Comparison {
 		return false
 	}
 	for i, event := range detected {
-		if event.Kind == deviationKind && !assign(i, make([]bool, len(labels))) {
+		if scoredKind(event.Kind) && !assign(i, candidates[eventKey{event.TripID, event.Kind}], i+1) {
 			result.FalsePositives = append(result.FalsePositives, event)
 		}
 	}
@@ -54,9 +72,63 @@ func compareDeviations(detected, labels []TripEvent) Comparison {
 		switch {
 		case owners[j] >= 0:
 			result.Matches = append(result.Matches, EventMatch{Detected: detected[owners[j]], Label: label})
-		case label.Kind == deviationKind:
+		case scoredKind(label.Kind):
 			result.Missed = append(result.Missed, label)
 		}
 	}
 	return result
+}
+
+func scoredKind(kind string) bool {
+	switch kind {
+	case deviationKind, EarlyArrivalKind, LateArrivalKind, MissedStopKind:
+		return true
+	default:
+		return false
+	}
+}
+
+func matchesEvent(event, label Event) bool {
+	tolerance := time.Duration(0)
+	if event.Kind != deviationKind {
+		if event.StopIndex != nil && label.StopIndex != nil {
+			return *event.StopIndex == *label.StopIndex
+		}
+		tolerance = ScheduleMatchTolerance
+	}
+	if event.From.IsZero() || label.From.IsZero() || event.To.Before(event.From) || label.To.Before(label.From) {
+		return false
+	}
+	return label.From.Sub(event.To) <= tolerance && event.From.Sub(label.To) <= tolerance
+}
+
+// CompareTrip compares a finished report with independent labels. Samples must
+// be the full track used to produce the report, in the same order.
+func CompareTrip(tripID string, report Report, samples []Sample, labels []Event) Comparison {
+	detected := make([]TripEvent, 0, len(report.Deviations))
+	for _, deviation := range report.Deviations {
+		detected = append(detected, TripEvent{TripID: tripID, Event: Event{
+			Kind: deviationKind, From: samples[deviation.StartIndex].At, To: samples[deviation.EndIndex].At,
+		}})
+	}
+	for i, stop := range report.Stops {
+		var event Event
+		switch stop.Status {
+		case "early":
+			event = Event{Kind: EarlyArrivalKind, From: *stop.Actual, To: *stop.Actual}
+		case "late":
+			event = Event{Kind: LateArrivalKind, From: *stop.Actual, To: *stop.Actual}
+		case "missed":
+			event = Event{Kind: MissedStopKind, From: stop.Planned, To: stop.Planned}
+		default:
+			continue
+		}
+		event.StopIndex = &i
+		detected = append(detected, TripEvent{TripID: tripID, Event: event})
+	}
+	reference := make([]TripEvent, 0, len(labels))
+	for _, label := range labels {
+		reference = append(reference, TripEvent{TripID: tripID, Event: label})
+	}
+	return CompareEvents(detected, reference)
 }

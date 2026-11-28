@@ -10,6 +10,7 @@ import (
 )
 
 func TestLiveDemo(t *testing.T) {
+	t.Parallel()
 	line := geo.NewPolyline([]geo.Point{
 		{Lat: 61.25, Lon: 73.35}, {Lat: 61.25, Lon: 73.37},
 		{Lat: 61.26, Lon: 73.37}, {Lat: 61.26, Lon: 73.35},
@@ -87,8 +88,8 @@ func TestLiveDemo(t *testing.T) {
 			if plan.Scenario == Normal && (!update.Report.Passed || len(comparison.Matches) != 0) {
 				t.Fatalf("normal trip failed: %+v", update)
 			}
-			if plan.Scenario == Incidents && (update.Report.Passed || len(comparison.Matches) != 2 ||
-				len(unlabelled.Updates[i].Comparison.FalsePositives) != 2) {
+			if plan.Scenario == Incidents && (update.Report.Passed || len(comparison.Matches) != 2+len(plan.Checkpoints) ||
+				len(unlabelled.Updates[i].Comparison.FalsePositives) != 2+len(plan.Checkpoints)) {
 				t.Fatalf("incident trip got unexpected verdict or comparison: %+v", update)
 			}
 		}
@@ -103,6 +104,7 @@ func TestLiveDemo(t *testing.T) {
 }
 
 func TestCompareDeviations(t *testing.T) {
+	t.Parallel()
 	start := time.Date(2026, 1, 1, 8, 0, 0, 0, time.UTC)
 	event := func(trip, kind string, from, to int) TripEvent {
 		return TripEvent{TripID: trip, Event: Event{
@@ -117,7 +119,7 @@ func TestCompareDeviations(t *testing.T) {
 	wrongTrip := event("b", deviationKind, 1, 2)
 	spike := event("a", "gps_spike", 21, 30)
 	missed := event("c", deviationKind, 5, 15)
-	result := compareDeviations(
+	result := CompareEvents(
 		[]TripEvent{wide, narrow, nonoverlap, wrongTrip, spike},
 		[]TripEvent{first, second, missed, spike},
 	)
@@ -129,7 +131,7 @@ func TestCompareDeviations(t *testing.T) {
 	// Closed intervals share an endpoint. A duplicate detection cannot claim
 	// the same label even though it also intersects.
 	touch := event("a", deviationKind, 20, 25)
-	result = compareDeviations([]TripEvent{touch, touch}, []TripEvent{second})
+	result = CompareEvents([]TripEvent{touch, touch}, []TripEvent{second})
 	if len(result.Matches) != 1 || len(result.FalsePositives) != 1 || len(result.Missed) != 0 {
 		t.Fatalf("unexpected boundary matching: %+v", result)
 	}

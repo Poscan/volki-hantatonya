@@ -13,12 +13,14 @@ const (
 	Normal        = "normal"
 	Incidents     = "incidents"
 	deviationKind = "deviation"
+	demoDelay     = 75 * time.Second
 )
 
 type Event struct {
-	Kind string    `json:"kind"`
-	From time.Time `json:"from"`
-	To   time.Time `json:"to"`
+	Kind      string    `json:"kind"`
+	From      time.Time `json:"from"`
+	To        time.Time `json:"to"`
+	StopIndex *int      `json:"stopIndex,omitempty"`
 }
 
 type Trip struct {
@@ -79,6 +81,13 @@ func generateTrip(route *model.Route, scenario string, start time.Time) ([]Check
 	labels := []Event{}
 	if scenario == Incidents {
 		samples, labels = inject(samples, route.Line)
+		// The scenario moves scheduled arrivals by the same fixed delay as the
+		// departure. Label them from the plan, before checking GPS arrivals.
+		for i, stop := range checkpoints {
+			arrival := stop.Planned.Add(demoDelay)
+			labels = append(labels, Event{Kind: LateArrivalKind, From: arrival, To: arrival, StopIndex: &i})
+		}
+		sort.SliceStable(labels, func(i, j int) bool { return labels[i].From.Before(labels[j].From) })
 	}
 	return checkpoints, samples, labels
 }
@@ -107,7 +116,7 @@ func inject(samples []Sample, path geo.Polyline) ([]Sample, []Event) {
 	}
 	delayFrom := samples[0].At
 	for i := range samples {
-		samples[i].At = samples[i].At.Add(75 * time.Second)
+		samples[i].At = samples[i].At.Add(demoDelay)
 	}
 	events := []Event{{Kind: "late_start", From: delayFrom, To: samples[0].At}}
 	last := len(samples) - 1
@@ -140,7 +149,6 @@ func inject(samples []Sample, path geo.Polyline) ([]Sample, []Event) {
 	outlier, gap := last/8, last*83/100
 	samples[outlier].Position = shift(samples[outlier].Position, 340, 340)
 	events = append(events, event("gps_spike", outlier, outlier), event("gps_gap", gap, gap+2))
-	sort.SliceStable(events, func(i, j int) bool { return events[i].From.Before(events[j].From) })
 	return append(samples[:gap:gap], samples[gap+3:]...), events
 }
 

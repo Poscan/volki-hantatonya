@@ -87,7 +87,8 @@ func (d *LiveDemo) Advance(at time.Time) LiveFrame {
 		if finished {
 			update.Status = "completed"
 			update.Injected = trip.labels
-			update.Comparison = trip.compare(report.Deviations, received)
+			comparison := CompareTrip(trip.plan.ID, report, received, trip.labels)
+			update.Comparison = &comparison
 			trip.final = update
 			trip.final.Samples = received
 		}
@@ -99,19 +100,4 @@ func (d *LiveDemo) Advance(at time.Time) LiveFrame {
 		frame.CompletedAt = &d.completedAt
 	}
 	return frame
-}
-
-func (t *replayTrip) compare(deviations []Deviation, samples []Sample) *Comparison {
-	detected := make([]TripEvent, 0, len(deviations))
-	for _, event := range deviations {
-		detected = append(detected, TripEvent{TripID: t.plan.ID, Event: Event{
-			Kind: deviationKind, From: samples[event.StartIndex].At, To: samples[event.EndIndex].At,
-		}})
-	}
-	labels := make([]TripEvent, 0, len(t.labels))
-	for _, label := range t.labels {
-		labels = append(labels, TripEvent{TripID: t.plan.ID, Event: label})
-	}
-	comparison := compareDeviations(detected, labels)
-	return &comparison
 }

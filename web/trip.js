@@ -23,7 +23,9 @@ function attachTripDemo(map, liveLayers) {
 	const stopStatuses = { on_time: 'Вовремя', late: 'Опоздание', early: 'Опережение', missed: 'Пропуск', pending: 'Ожидается' };
 	const tripStatuses = { waiting: 'Ожидание GPS', running: 'В пути', completed: 'Завершён' };
 	const eventNames = {
-		late_start: 'Поздний выезд', deviation: 'Сход с маршрута', gps_spike: 'Выброс GPS', gps_gap: 'Пропадание GPS',
+		late_start: 'Поздний выезд', deviation: 'Сход с маршрута',
+		early_arrival: 'Раннее прибытие', late_arrival: 'Опоздание', missed_stop: 'Пропуск остановки',
+		gps_noise: 'Шум GPS', gps_spike: 'Выброс GPS', gps_gap: 'Пропадание GPS',
 	};
 	let frame = 0;
 	let request = 0;
@@ -47,6 +49,11 @@ function attachTripDemo(map, liveLayers) {
 
 	function range(event) {
 		return event.from === event.to ? clock(event.from) : clock(event.from) + '–' + clock(event.to);
+	}
+
+	function eventDetails(event, stops) {
+		const stop = stops[event.stopIndex]?.name;
+		return [eventNames[event.kind] ?? event.kind, stop, range(event)].filter(Boolean).join(' · ');
 	}
 
 	function showReport(trip, box) {
@@ -94,21 +101,20 @@ function attachTripDemo(map, liveLayers) {
 				delta + ' · ' + stopStatuses[stop.status], list);
 		}
 
-		if (trip.status) showComparison(trip.comparison, box);
+		if (trip.status) showComparison(trip.comparison, report.stops, box);
 		if (trip.injected?.length) {
 			const truth = node('details', '', box);
 			node('summary', 'Заложенные события', truth);
 			const labels = node('ul', '', truth);
 			for (const event of trip.injected) {
-				node('li', eventNames[event.kind] + ' · ' + range(event), labels);
+				node('li', eventDetails(event, report.stops), labels);
 			}
 		}
 	}
 
-	function showComparison(comparison, box) {
+	function showComparison(comparison, stops, box) {
 		const section = node('section', '', box);
-		node('h3', 'Сверка сходов с разметкой', section);
-		node('p', 'В сверку входят только сходы с маршрута. Интервалы одного рейса и типа сопоставляются один к одному при пересечении.', section);
+		node('h3', 'Сверка с разметкой', section);
 		if (!comparison) {
 			node('p', 'Результат сверки появится после финиша.', section);
 			return;
@@ -116,9 +122,9 @@ function attachTripDemo(map, liveLayers) {
 		const { matches, missed, falsePositives } = comparison;
 		node('p', 'Совпадения · ' + matches.length + ' / Пропуски · ' + missed.length + ' / Ложные срабатывания · ' + falsePositives.length, section);
 		const list = node('ul', '', section);
-		for (const { detected, label } of matches) node('li', 'Совпадение · GPS ' + range(detected) + ' / разметка ' + range(label), list);
-		for (const label of missed) node('li', 'Пропуск · разметка ' + range(label), list);
-		for (const detected of falsePositives) node('li', 'Ложное срабатывание · GPS ' + range(detected), list);
+		for (const { detected, label } of matches) node('li', 'Совпадение · ' + eventDetails(detected, stops) + ' / разметка ' + range(label), list);
+		for (const label of missed) node('li', 'Пропуск · разметка · ' + eventDetails(label, stops), list);
+		for (const detected of falsePositives) node('li', 'Ложное срабатывание · ' + eventDetails(detected, stops), list);
 	}
 
 	function drawTrip(trip, fit = true) {

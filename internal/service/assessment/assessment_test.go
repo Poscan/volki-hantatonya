@@ -27,7 +27,7 @@ func TestDemoScenarios(t *testing.T) {
 		report.Stops[0].Status != "late" {
 		t.Fatalf("incident report: %+v", report)
 	}
-	if len(incidents.Injected) != 5 || len(incidents.Telemetry) != len(normal.Telemetry)-3 {
+	if len(incidents.Injected) != 5+len(normal.Report.Stops) || len(incidents.Telemetry) != len(normal.Telemetry)-3 {
 		t.Fatalf("unexpected injected events %+v", incidents.Injected)
 	}
 }
