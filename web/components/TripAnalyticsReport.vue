@@ -2,9 +2,11 @@
 import { computed } from 'vue';
 import TripAnalyticsCharts from './TripAnalyticsCharts.vue';
 import TripAnalyticsMap from './TripAnalyticsMap.vue';
+import StatusBadge from './StatusBadge.vue';
+import { checkBadge, stopBadge } from '../shared/status-badges.js';
 import { plannedEventChecks } from '../shared/planned-events.js';
 import { tripAnalyticsExport } from '../shared/trip-analytics.js';
-import { durationText, localDateTime, problemLabels, seconds, stopStatuses, wholeMeters } from '../shared/format.js';
+import { durationText, localDateTime, problemLabels, seconds, wholeMeters } from '../shared/format.js';
 
 const props = defineProps({ result: { type: Object, required: true } });
 const trip = computed(() => props.result.trip);
@@ -139,7 +141,7 @@ function downloadReport() {
 						<td>{{ date(stop.planned) }}</td>
 						<td>{{ date(stop.actual) }}</td>
 						<td>{{ stop.actual ? delta(stop.deltaSeconds) : '—' }}</td>
-						<td>{{ stopStatuses[stop.status] ?? stop.status }}</td>
+						<td><StatusBadge :badge="stopBadge(stop.status)" /></td>
 					</tr>
 				</tbody>
 			</table>
@@ -197,7 +199,7 @@ function downloadReport() {
 							<td>{{ check.time }}</td>
 							<td>{{ check.place }}</td>
 							<td>{{ check.expected }}</td>
-							<td :class="check.ok ? 'analytics-checks-ok' : 'analytics-checks-bad'">{{ check.ok ? 'OK' : 'Нет' }} · {{ check.result }}</td>
+							<td class="analytics-check"><StatusBadge :badge="checkBadge(check.ok)" /> {{ check.result }}</td>
 						</tr>
 					</tbody>
 				</table>
