@@ -37,12 +37,23 @@ type StopResult struct {
 	Status       string     `json:"status"`
 }
 
+// PlannedRoutePosition is the projection of a detection sample onto the plan.
+type PlannedRoutePosition struct {
+	Position     geo.Point `json:"position"`
+	DistanceM    float64   `json:"distanceM"`    // meters from the beginning of the planned line
+	SegmentIndex int       `json:"segmentIndex"` // zero-based index of the first vertex, -1 for a one-point line
+	SampleIndex  int       `json:"sampleIndex"`  // index into the raw observations
+}
+
 type Deviation struct {
-	StartIndex      int     `json:"startIndex"`
-	EndIndex        int     `json:"endIndex"`
-	DurationSeconds int     `json:"durationSeconds"`
-	MaxDistanceM    float64 `json:"maxDistanceM"`
-	Street          string  `json:"street,omitempty"`
+	StartIndex      int                   `json:"startIndex"`
+	EndIndex        int                   `json:"endIndex"`
+	DurationSeconds int                   `json:"durationSeconds"`
+	MaxDistanceM    float64               `json:"maxDistanceM"`
+	Street          string                `json:"street,omitempty"`
+	PlannedStart    *PlannedRoutePosition `json:"plannedStart,omitempty"`
+	PlannedEnd      *PlannedRoutePosition `json:"plannedEnd,omitempty"`
+	PlannedPeak     *PlannedRoutePosition `json:"plannedPeak,omitempty"`
 }
 
 // Rules controls the final trip verdict. Time limits are whole seconds.
@@ -200,27 +211,46 @@ func firstArrival(samples []Sample, from int, stop geo.Point) (index, next int) 
 	return best, len(samples)
 }
 
-// nearest projects onto every segment in a local metric plane.
 func nearest(points []geo.Point, position geo.Point) (float64, int) {
+	distance, segment, _ := nearestProjection(points, position, 0, 0)
+	return distance, max(0, segment)
+}
+
+// nearestProjection uses the detector's local metric plane. On coincident
+// legs, favor the direction matching the GPS course if it is available.
+func nearestProjection(points []geo.Point, position geo.Point, east, north float64) (distance float64, segment int, fraction float64) {
 	if len(points) == 1 {
-		return geo.Distance(points[0], position), 0
+		return geo.Distance(points[0], position), -1, 0
 	}
 	const metersPerDegree = 111195.08
+	const tieSquaredM = 1e-6
 	lonScale := metersPerDegree * math.Cos(position.Lat*math.Pi/180)
-	squared, index := math.Inf(1), 0
+	bestSquared, chosenSquared, alignment := math.Inf(1), math.Inf(1), math.Inf(-1)
 	for i := 1; i < len(points); i++ {
 		ax := (points[i-1].Lon - position.Lon) * lonScale
 		ay := (points[i-1].Lat - position.Lat) * metersPerDegree
 		dx := (points[i].Lon - points[i-1].Lon) * lonScale
 		dy := (points[i].Lat - points[i-1].Lat) * metersPerDegree
-		t := 0.0
-		if length := dx*dx + dy*dy; length > 0 {
+		t, length := 0.0, dx*dx+dy*dy
+		if length > 0 {
 			t = math.Max(0, math.Min(1, -(ax*dx+ay*dy)/length))
 		}
 		x, y := ax+t*dx, ay+t*dy
-		if candidate := x*x + y*y; candidate < squared {
-			squared, index = candidate, i-1
+		candidate := x*x + y*y
+		if candidate < bestSquared {
+			bestSquared = candidate
+		}
+		if !(candidate <= bestSquared+tieSquaredM) {
+			continue
+		}
+		course := math.Inf(-1)
+		if length > 0 && (east != 0 || north != 0) {
+			course = (dx*east + dy*north) / math.Sqrt(length)
+		}
+		if chosenSquared > bestSquared+tieSquaredM || course > alignment ||
+			(course == alignment && candidate < chosenSquared) {
+			chosenSquared, alignment, segment, fraction = candidate, course, i-1, t
 		}
 	}
-	return math.Sqrt(squared), index
+	return math.Sqrt(bestSquared), segment, fraction
 }

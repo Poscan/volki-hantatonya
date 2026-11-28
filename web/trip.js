@@ -13,6 +13,7 @@ function attachTripDemo(map, liveLayers) {
 	const timeFormat = new Intl.DateTimeFormat('ru-RU', {
 		timeZone: 'Asia/Yekaterinburg', hour: '2-digit', minute: '2-digit', second: '2-digit',
 	});
+	const wholeMeters = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
 	const clock = (at) => at ? timeFormat.format(new Date(at)) : '—';
 	const latLng = (point) => [point.lat, point.lon];
 	const at = (sample) => Date.parse(sample.at);
@@ -56,6 +57,12 @@ function attachTripDemo(map, liveLayers) {
 		return [eventNames[event.kind] ?? event.kind, stop, range(event)].filter(Boolean).join(' · ');
 	}
 
+	function plannedSection(event) {
+		const from = wholeMeters.format(event.plannedStart.distanceM);
+		const to = wholeMeters.format(event.plannedEnd.distanceM);
+		return 'По плану ' + (from === to ? from : from + ' → ' + to) + ' м от начала';
+	}
+
 	function showReport(trip, box) {
 		const report = trip.report;
 		const finished = !trip.status || trip.status === 'completed';
@@ -80,12 +87,17 @@ function attachTripDemo(map, liveLayers) {
 			const start = trip.telemetry[event.startIndex];
 			const end = trip.telemetry[event.endIndex];
 			const item = node('li', '', events);
-			const label = clock(start.at) + '–' + clock(end.at) + ' · ' + event.durationSeconds + ' с · ' +
-				Math.round(event.maxDistanceM) + ' м' + (event.street ? ' · ' + event.street : '');
+			const label = [
+				clock(start.at) + '–' + clock(end.at), event.durationSeconds + ' с',
+				'до ' + wholeMeters.format(event.maxDistanceM) + ' м от плана', event.street,
+				event.plannedStart && event.plannedEnd ? plannedSection(event) :
+					'GPS-точки ' + (event.startIndex + 1) + '–' + (event.endIndex + 1),
+			].filter(Boolean).join(' · ');
 			const button = node('button', label, item);
 			button.type = 'button';
 			button.className = 'link-btn';
-			button.addEventListener('click', () => map.setView(latLng(start.position), 15));
+			const focus = event.plannedPeak?.position ?? event.plannedStart?.position ?? start.position;
+			button.addEventListener('click', () => map.setView(latLng(focus), 15));
 		}
 
 		const stops = node('details', '', box);
@@ -151,6 +163,16 @@ function attachTripDemo(map, liveLayers) {
 			L.polyline(points, { color: deviationColor, weight: 5 }).addTo(overlay);
 			L.circleMarker(points[0], { radius: 5, color: deviationColor }).bindTooltip('Начало схода').addTo(overlay);
 			L.circleMarker(points[points.length - 1], { radius: 5, color: deviationColor }).bindTooltip('Конец схода').addTo(overlay);
+			for (const [reference, label] of [
+				[event.plannedStart, 'Начало схода по плану'],
+				[event.plannedEnd, 'Конец схода по плану'],
+				[event.plannedPeak, 'Максимальное удаление · точка на плане'],
+			]) {
+				if (!reference) continue;
+				L.circleMarker(latLng(reference.position), {
+					radius: 6, color: '#fff', weight: 2, fillColor: planColor, fillOpacity: 1,
+				}).bindTooltip(label + ' · ' + wholeMeters.format(reference.distanceM) + ' м от начала').addTo(overlay);
+			}
 		}
 		if (fit) fitBounds(plan.getBounds());
 	}

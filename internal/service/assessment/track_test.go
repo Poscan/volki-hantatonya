@@ -117,6 +117,67 @@ func TestStreamingExcursionsNextToSignalLoss(t *testing.T) {
 	}
 }
 
+func TestDeviationPlannedSectionAcrossCircuitSeam(t *testing.T) {
+	origin := geo.Point{Lat: 61.25, Lon: 73.35}
+	path := geo.NewPolyline([]geo.Point{
+		origin, shift(origin, 300, 0), shift(origin, 300, 300), shift(origin, 0, 300), origin,
+	})
+	start := time.Unix(0, 0)
+	raw := []Sample{
+		{At: start, Position: shift(origin, 0, 100)},
+		{At: start.Add(SampleInterval), Position: shift(origin, -100, 40)},
+		{At: start.Add(2 * SampleInterval), Position: shift(origin, -120, -120)},
+		{At: start.Add(3 * SampleInterval), Position: shift(origin, 40, -100)},
+		{At: start.Add(4 * SampleInterval), Position: shift(origin, 100, 0)},
+	}
+	report := Analyze(path, nil, nil, raw, DemoThresholdM)
+	if len(report.Deviations) != 1 {
+		t.Fatalf("deviations: %+v", report.Deviations)
+	}
+	d := report.Deviations[0]
+	if d.Street != "" || d.StartIndex != 1 || d.EndIndex != 3 {
+		t.Fatalf("unexpected deviation: %+v", d)
+	}
+	for _, want := range []struct {
+		planned *PlannedRoutePosition
+		index   int
+		point   geo.Point
+	}{
+		{d.PlannedStart, d.StartIndex, shift(origin, 0, 40)},
+		{d.PlannedPeak, 2, origin},
+		{d.PlannedEnd, d.EndIndex, shift(origin, 40, 0)},
+	} {
+		if want.planned == nil || want.planned.SampleIndex != want.index ||
+			geo.Distance(want.planned.Position, want.point) > 0.1 {
+			t.Fatalf("planned projection = %+v, want point %+v for sample %d", want.planned, want.point, want.index)
+		}
+	}
+	if d.PlannedStart.SegmentIndex != 3 || d.PlannedEnd.SegmentIndex != 0 ||
+		math.Abs(d.PlannedStart.DistanceM-(path.Length()-40)) > 0.1 || math.Abs(d.PlannedEnd.DistanceM-40) > 0.1 {
+		t.Fatalf("incorrect progress across the seam: %+v → %+v", d.PlannedStart, d.PlannedEnd)
+	}
+}
+
+func TestDeviationPlannedSectionOnSharedReturnLeg(t *testing.T) {
+	origin := geo.Point{Lat: 61.25, Lon: 73.35}
+	path := geo.NewPolyline([]geo.Point{origin, shift(origin, 300, 0), origin})
+	start := time.Unix(0, 0)
+	raw := []Sample{
+		{At: start, Position: shift(origin, 200, 100), SpeedKMH: 30, Bearing: 180},
+		{At: start.Add(SampleInterval), Position: shift(origin, 150, 100), SpeedKMH: 30, Bearing: 180},
+		{At: start.Add(2 * SampleInterval), Position: shift(origin, 100, 100), SpeedKMH: 30, Bearing: 180},
+	}
+	report := Analyze(path, nil, nil, raw, DemoThresholdM)
+	if len(report.Deviations) != 1 {
+		t.Fatalf("deviations: %+v", report.Deviations)
+	}
+	d := report.Deviations[0]
+	if d.PlannedStart == nil || d.PlannedEnd == nil || d.PlannedStart.SegmentIndex != 1 || d.PlannedEnd.SegmentIndex != 1 ||
+		math.Abs(d.PlannedStart.DistanceM-400) > 0.1 || math.Abs(d.PlannedEnd.DistanceM-500) > 0.1 {
+		t.Fatalf("return leg projections: %+v → %+v", d.PlannedStart, d.PlannedEnd)
+	}
+}
+
 func TestZeroDurationStillRequiresTwoDistinctOffRouteObservations(t *testing.T) {
 	origin := geo.Point{Lat: 61.25, Lon: 73.35}
 	path := geo.NewPolyline([]geo.Point{origin, shift(origin, 200, 0)})

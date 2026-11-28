@@ -6,8 +6,11 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -16,10 +19,10 @@ import (
 
 	"github.com/rs/zerolog"
 
-	"surgut-transit/internal/model"
 	"surgut-transit/internal/repository/memory"
 	"surgut-transit/internal/repository/runhistory"
 	"surgut-transit/internal/service/assessment"
+	routecatalog "surgut-transit/internal/service/routes"
 	"surgut-transit/pkg/geo"
 	"surgut-transit/pkg/grpc/gateway"
 	"surgut-transit/pkg/grpc/server"
@@ -29,11 +32,14 @@ func TestRunExportsThroughGateway(t *testing.T) {
 	const runsPath = "/api/v1/demo/runs"
 	const streamPath = "/api/v1/demo/trips/stream"
 	routeRepo := memory.NewRouteRepository()
-	line := geo.NewPolyline([]geo.Point{
-		{Lat: 61.25, Lon: 73.35}, {Lat: 61.25, Lon: 73.37},
-		{Lat: 61.26, Lon: 73.37}, {Lat: 61.26, Lon: 73.35}, {Lat: 61.25, Lon: 73.35},
-	})
-	route := &model.Route{ID: "route-42", Number: "42", Line: line}
+	loaded, err := routecatalog.LoadGeoJSON("../../../configs/routes/surgut-additional-bus-routes.geojson", []string{"88"}, 1)
+	if err != nil || len(loaded) != 1 {
+		t.Fatalf("load GeoJSON route 88: %d routes, err=%v", len(loaded), err)
+	}
+	route := loaded[0]
+	if len(route.SegmentStreet) != 0 {
+		t.Fatal("test needs an imported route without street names")
+	}
 	routeRepo.Save(route)
 
 	dir := t.TempDir()
@@ -74,6 +80,7 @@ func TestRunExportsThroughGateway(t *testing.T) {
 				body := openRunStream(t, client, srv.URL+streamPath+"?speed="+speed)
 				defer body.Close()
 				scanner := bufio.NewScanner(body)
+				scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
 				frame := scanRunFrame(t, scanner)
 				id := frame.RunID
 				plans := frame.Plans
@@ -116,6 +123,9 @@ func TestRunExportsThroughGateway(t *testing.T) {
 						!reflect.DeepEqual(trip.Report, last.Report) || !reflect.DeepEqual(trip.Comparison, last.Comparison) ||
 						!reflect.DeepEqual(trip.Injected, append([]assessment.Event{}, last.Injected...)) {
 						t.Fatalf("archived trip %q differs from stream", plan.ID)
+					}
+					if plan.Scenario == assessment.Incidents {
+						checkImportedDeviations(t, plan.Path, trip.Samples, trip.Report.Deviations)
 					}
 				}
 
@@ -163,10 +173,82 @@ func TestRunExportsThroughGateway(t *testing.T) {
 	}
 	runResponse(t, client, srv.URL+runsPath+"/"+first.RunID, http.StatusNotFound)
 	runResponse(t, client, srv.URL+runsPath+"/"+history.Runs[0].ID+"/export?format=other", http.StatusBadRequest)
-	result, _ = runResponse(t, client, srv.URL+"/api/v1/demo/trip?route_id="+route.ID, http.StatusOK)
+	result, _ = runResponse(t, client, srv.URL+"/api/v1/demo/trip?route_id="+route.ID+"&scenario=incidents", http.StatusOK)
 	var single assessment.Trip
 	if err := json.Unmarshal(result, &single); err != nil || single.RouteID != route.ID || len(single.Telemetry) == 0 {
 		t.Fatalf("single trip export failed: %v", err)
+	}
+	checkImportedDeviations(t, single.Path, single.Telemetry, single.Report.Deviations)
+}
+
+func checkImportedDeviations(t *testing.T, path []geo.Point, samples []assessment.Sample, deviations []assessment.Deviation) {
+	t.Helper()
+	if len(deviations) != 2 {
+		t.Fatalf("expected two deviations on the imported route, got %d", len(deviations))
+	}
+	line := geo.NewPolyline(path)
+	for _, d := range deviations {
+		if d.Street != "" || d.StartIndex < 0 || d.EndIndex >= len(samples) ||
+			d.PlannedStart == nil || d.PlannedEnd == nil || d.PlannedPeak == nil ||
+			d.PlannedStart.SampleIndex != d.StartIndex || d.PlannedEnd.SampleIndex != d.EndIndex ||
+			d.PlannedPeak.SampleIndex < d.StartIndex || d.PlannedPeak.SampleIndex > d.EndIndex {
+			t.Fatalf("invalid references in deviation %+v", d)
+		}
+		for _, ref := range []*assessment.PlannedRoutePosition{d.PlannedStart, d.PlannedEnd, d.PlannedPeak} {
+			i := ref.SegmentIndex
+			if i < 0 || i+1 >= len(path) || ref.DistanceM < line.Cum[i] || ref.DistanceM > line.Cum[i+1] {
+				t.Fatalf("projection has an invalid segment or distance: %+v", ref)
+			}
+			want, _ := line.At(ref.DistanceM)
+			if geo.Distance(ref.Position, want) > 0.01 {
+				t.Fatalf("projection %+v is off its reported position on the plan (%+v)", ref, want)
+			}
+		}
+		rawPeak := samples[d.PlannedPeak.SampleIndex].Position
+		if delta := math.Abs(geo.Distance(rawPeak, d.PlannedPeak.Position) - d.MaxDistanceM); delta > 20 {
+			t.Fatalf("peak must reference the original observation used by the detector: %+v, distance difference %.2f m", rawPeak, delta)
+		}
+	}
+}
+
+func TestRunExportsHistoricalDeviation(t *testing.T) {
+	const id = "AAAAAAAAAAAAAAAAAAAAAAAAAA"
+	const summary = `{"id":"` + id + `","completedAt":"2026-01-01T09:00:00Z","tripCount":1}`
+	const trip = `{"plan":{"id":"old-trip"},"comparison":{},"report":{"deviations":[{"startIndex":0,"endIndex":2,"durationSeconds":10,"maxDistanceM":85,"street":"Старая улица"}]}}`
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, id+".jsonl"), []byte(summary+"\n"+trip+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := runhistory.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := zerolog.Nop()
+	mux := server.NewGatewayMux()
+	if err := NewDemo(memory.NewRouteRepository(), store, &log).RegisterGateway(t.Context(), mux, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	const path = "/api/v1/demo/runs/" + id + "/export"
+	data, _ := runResponse(t, srv.Client(), srv.URL+path+"?format=json", http.StatusOK)
+	var run assessment.Run
+	if err := json.Unmarshal(data, &run); err != nil {
+		t.Fatal(err)
+	}
+	want := assessment.Deviation{StartIndex: 0, EndIndex: 2, DurationSeconds: 10, MaxDistanceM: 85, Street: "Старая улица"}
+	if len(run.Trips) != 1 || !reflect.DeepEqual(run.Trips[0].Report.Deviations, []assessment.Deviation{want}) ||
+		bytes.Contains(data, []byte(`"plannedStart"`)) {
+		t.Fatalf("unexpected historical JSON: %s", data)
+	}
+	data, _ = runResponse(t, srv.Client(), srv.URL+path+"?format=csv", http.StatusOK)
+	rows, err := csv.NewReader(bytes.NewReader(data)).ReadAll()
+	if err != nil || len(rows) != 2 || len(rows[1]) < 22 {
+		t.Fatalf("unexpected historical CSV: rows=%d, err=%v", len(rows), err)
+	}
+	var report assessment.Report
+	if err := json.Unmarshal([]byte(rows[1][21]), &report); err != nil || !reflect.DeepEqual(report.Deviations, []assessment.Deviation{want}) {
+		t.Fatalf("unexpected historical CSV report: %s, err=%v", rows[1][21], err)
 	}
 }
 

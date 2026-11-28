@@ -1,6 +1,7 @@
 package assessment
 
 import (
+	"math"
 	"time"
 
 	"surgut-transit/pkg/geo"
@@ -32,6 +33,9 @@ func NewAnalyzer(path geo.Polyline, streets []string, checkpoints []Checkpoint, 
 }
 
 func newAnalyzer(path geo.Polyline, streets []string, checkpoints []Checkpoint, rules Rules) *Analyzer {
+	if len(path.Cum) != len(path.Points) {
+		path = geo.NewPolyline(path.Points)
+	}
 	return &Analyzer{
 		path: path, streets: streets, checkpoints: checkpoints, rules: rules,
 		active: Deviation{StartIndex: -1},
@@ -105,7 +109,11 @@ func (a *Analyzer) commit(position geo.Point) {
 		return
 	}
 
-	distance, segment := nearest(a.path.Points, position)
+	var east, north float64
+	if raw.SpeedKMH > 3 && !math.IsNaN(raw.Bearing) && !math.IsInf(raw.Bearing, 0) {
+		east, north = math.Sincos(raw.Bearing * (math.Pi / 180))
+	}
+	distance, segment, fraction := nearestProjection(a.path.Points, position, east, north)
 	if distance <= a.rules.ThresholdM {
 		a.endDeviation()
 		return
@@ -136,15 +144,23 @@ func (a *Analyzer) commit(position geo.Point) {
 			}
 		}
 	}
+	planned := &PlannedRoutePosition{Position: a.path.Points[0], SegmentIndex: segment, SampleIndex: index}
+	if segment >= 0 {
+		planned.Position = geo.Lerp(a.path.Points[segment], a.path.Points[segment+1], fraction)
+		planned.DistanceM = a.path.Cum[segment] + fraction*(a.path.Cum[segment+1]-a.path.Cum[segment])
+	}
 	if a.active.StartIndex < 0 {
 		a.active.StartIndex = index
+		a.active.PlannedStart = planned
 	}
 	a.active.EndIndex = index
+	a.active.PlannedEnd = planned
 	a.active.DurationSeconds = int(sample.At.Sub(a.observed[a.active.StartIndex].At).Seconds())
 	if distance > a.active.MaxDistanceM {
 		a.active.MaxDistanceM = distance
+		a.active.PlannedPeak = planned
 		a.active.Street = ""
-		if len(a.path.Points) > 1 && segment < len(a.streets) {
+		if segment >= 0 && segment < len(a.streets) {
 			a.active.Street = a.streets[segment]
 		}
 	}
