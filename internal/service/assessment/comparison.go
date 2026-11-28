@@ -20,19 +20,38 @@ type EventMatch struct {
 	Label    TripEvent `json:"label"`
 }
 
+// ScheduleTolerances defines the allowed offsets from a planned arrival.
+type ScheduleTolerances struct {
+	EarlySeconds int `json:"earlySeconds"`
+	LateSeconds  int `json:"lateSeconds"`
+}
+
+// ReferenceLabelRules records the scheduling rule of the label generator.
+// The preset shifts arrivals directly instead of classifying them by tolerance.
+type ReferenceLabelRules struct {
+	Schedule               *ScheduleTolerances `json:"schedule,omitempty"`
+	PresetLateShiftSeconds int                 `json:"presetLateShiftSeconds,omitempty"`
+}
+
 type Comparison struct {
-	Kinds          []string     `json:"kinds"`
-	Matches        []EventMatch `json:"matches"`
-	Missed         []TripEvent  `json:"missed"`
-	FalsePositives []TripEvent  `json:"falsePositives"`
+	Kinds                         []string             `json:"kinds"`
+	Matches                       []EventMatch         `json:"matches"`
+	Missed                        []TripEvent          `json:"missed"`
+	FalsePositives                []TripEvent          `json:"falsePositives"`
+	Reference                     *ReferenceLabelRules `json:"reference,omitempty"`
+	ScheduleMatchToleranceSeconds *int                 `json:"scheduleMatchToleranceSeconds,omitempty"`
 }
 
 // CompareEvents finds the maximum number of one-to-one pairs. Candidates
 // with the same trip and kind are visited in input order.
 func CompareEvents(detected, labels []TripEvent) Comparison {
+	scheduleMatchSeconds := int(ScheduleMatchTolerance / time.Second)
 	result := Comparison{
-		Kinds:   []string{deviationKind, EarlyArrivalKind, LateArrivalKind, MissedStopKind},
-		Matches: []EventMatch{}, Missed: []TripEvent{}, FalsePositives: []TripEvent{},
+		Kinds:                         []string{deviationKind, EarlyArrivalKind, LateArrivalKind, MissedStopKind},
+		Matches:                       []EventMatch{},
+		Missed:                        []TripEvent{},
+		FalsePositives:                []TripEvent{},
+		ScheduleMatchToleranceSeconds: &scheduleMatchSeconds,
 	}
 	type eventKey struct {
 		tripID string

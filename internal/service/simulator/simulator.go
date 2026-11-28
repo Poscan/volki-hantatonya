@@ -70,8 +70,9 @@ type Vehicles interface {
 
 // Snapshot — положения всех автобусов на момент At.
 type Snapshot struct {
-	At       time.Time
-	Vehicles []model.Vehicle
+	At           time.Time
+	SimulationAt time.Time
+	Vehicles     []model.Vehicle
 }
 
 type bus struct {
@@ -177,13 +178,27 @@ func (s *Simulator) Step(dt float64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.simNow = s.simNow.Add(time.Duration(dt * float64(time.Second)))
+	start := s.simNow
+	s.simNow = start.Add(time.Duration(dt * float64(time.Second)))
 	for _, b := range s.buses {
-		s.advance(b, dt)
+		if len(b.route.Signals) == 0 {
+			s.advance(b, dt, s.simNow)
+			continue
+		}
+		// Keep checking phases at least once per simulated second, even
+		// when several simulated seconds pass between map frames.
+		for from := start; from.Before(s.simNow); {
+			at := from.Add(time.Second)
+			if at.After(s.simNow) {
+				at = s.simNow
+			}
+			s.advance(b, at.Sub(from).Seconds(), at)
+			from = at
+		}
 	}
 }
 
-func (s *Simulator) advance(b *bus, dt float64) {
+func (s *Simulator) advance(b *bus, dt float64, at time.Time) {
 	r := b.route
 	length := r.Length()
 	if length <= 0 {
@@ -191,9 +206,9 @@ func (s *Simulator) advance(b *bus, dt float64) {
 	}
 
 	if b.state.Status == model.VehicleAtStop {
-		if s.simNow.Before(b.dwellUntil) {
+		if at.Before(b.dwellUntil) {
 			b.state.SpeedMS = 0
-			s.place(b, s.simNow)
+			s.place(b, at)
 
 			return
 		}
@@ -210,9 +225,17 @@ func (s *Simulator) advance(b *bus, dt float64) {
 		}
 	}
 
+	toSignal, signalDistance := math.Inf(1), 0.0
+	if len(r.Signals) > 0 {
+		maxSpeed := max(s.cfg.MaxSpeedKMH/3.6, b.state.SpeedMS, 1.5)
+		horizon := max(maxSpeed*dt+stopApproachM, maxSpeed*maxSpeed/(2*brakeMS2))
+		toSignal, signalDistance = redSignalAhead(b, horizon, at)
+	}
+
 	limit := math.Min(r.SegmentSpeedMS[r.Line.Segment(b.state.Distance)]*b.temper, s.cfg.MaxSpeedKMH/3.6)
-	// тормозим заранее, чтобы встать у остановки: v² = 2·a·s
-	limit = math.Min(limit, math.Sqrt(2*brakeMS2*math.Max(0, toStop)))
+	// Тормозим заранее перед ближайшей остановкой или светофором.
+	toHalt := min(toStop, toSignal)
+	limit = math.Min(limit, math.Sqrt(2*brakeMS2*math.Max(0, toHalt)))
 
 	v := b.state.SpeedMS
 	switch {
@@ -222,24 +245,37 @@ func (s *Simulator) advance(b *bus, dt float64) {
 		v = math.Max(limit, v-brakeMS2*2*dt)
 	}
 	// у самой остановки скорость по формуле стремится к нулю — даём доползти
-	v = math.Max(v, math.Min(1.5, toStop/dt))
+	v = math.Max(v, math.Min(1.5, toHalt/dt))
 
 	move := v * dt
-	if move >= toStop-stopApproachM {
+	b.state.Status = model.VehicleMoving
+	switch {
+	case toSignal < toStop && move >= toSignal-stopApproachM:
+		b.state.Status = model.VehicleAtSignal
+		v = 0
+	case move >= toStop-stopApproachM:
 		move = toStop
 		b.state.Status = model.VehicleAtStop
 		dwell := s.cfg.DwellMin + time.Duration(s.rnd.Int64N(int64(s.cfg.DwellMax-s.cfg.DwellMin)+1))
-		b.dwellUntil = s.simNow.Add(dwell)
+		b.dwellUntil = at.Add(dwell)
 		v = 0
 	}
 
 	b.state.SpeedMS = v
-	b.state.Distance += move
-	if b.state.Distance >= length {
-		b.state.Distance -= length
-		b.state.Laps++
+	if b.state.Status == model.VehicleAtSignal {
+		if signalDistance < b.state.Distance {
+			b.state.Laps++
+		}
+		b.state.Distance = signalDistance
+	} else {
+		total := b.state.Distance + move
+		if total >= length {
+			b.state.Laps += int(total / length)
+			total = math.Mod(total, length)
+		}
+		b.state.Distance = total
 	}
-	s.place(b, s.simNow)
+	s.place(b, at)
 }
 
 func (s *Simulator) place(b *bus, at time.Time) {
@@ -276,10 +312,10 @@ func (s *Simulator) publish(at time.Time) {
 		v.UpdatedAt = at
 		vehicles = append(vehicles, v)
 	}
+	snap := Snapshot{At: at, SimulationAt: s.simNow, Vehicles: vehicles}
 	s.mu.Unlock()
 
 	s.vehicles.SaveAll(vehicles)
-	snap := Snapshot{At: at, Vehicles: vehicles}
 
 	s.subMu.Lock()
 	defer s.subMu.Unlock()
@@ -297,6 +333,14 @@ func (s *Simulator) publish(at time.Time) {
 			ch <- snap
 		}
 	}
+}
+
+// CurrentSnapshot returns the last published positions and their simulation time.
+func (s *Simulator) CurrentSnapshot() Snapshot {
+	s.subMu.Lock()
+	defer s.subMu.Unlock()
+
+	return s.last
 }
 
 // Subscribe — канал снимков, начиная с текущего; cancel отписывает.

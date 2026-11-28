@@ -383,6 +383,7 @@ func checkFleetAcceptance(t *testing.T, run assessment.Run, cases []fleetAccepta
 	totals := make(map[string]fleetAcceptanceCounts)
 	comparisons := make(map[string]fleetAcceptanceCounts)
 	controlCounts := make(map[string]int)
+	wantSchedule := assessment.ScheduleTolerances{EarlySeconds: 30, LateSeconds: 60}
 	var passed, wantPassed, verdictDifferences, clean int
 	for i, trip := range run.Trips {
 		test := cases[i]
@@ -404,6 +405,12 @@ func checkFleetAcceptance(t *testing.T, run assessment.Run, cases []fleetAccepta
 			trip.Report.EarlySeconds != rules.EarlySeconds || trip.Report.LateSeconds != rules.LateSeconds ||
 			trip.Report.MinStopFraction != rules.MinStopFraction {
 			t.Errorf("%s: incorrect rules in report", scope)
+		}
+		comparison := trip.Comparison
+		if comparison == nil || comparison.Reference == nil || comparison.Reference.Schedule == nil ||
+			*comparison.Reference.Schedule != wantSchedule || comparison.Reference.PresetLateShiftSeconds != 0 ||
+			comparison.ScheduleMatchToleranceSeconds == nil || *comparison.ScheduleMatchToleranceSeconds != 10 {
+			t.Errorf("%s: incorrect reference or matching tolerances in comparison: %+v", scope, comparison)
 		}
 		for _, input := range test.input {
 			controlCounts[input.Kind]++

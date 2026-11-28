@@ -142,7 +142,7 @@ func TestFillTrafficSignalsInExistingRoadCache(t *testing.T) {
 			http.Error(w, "expected a query only for traffic signals", http.StatusBadRequest)
 			return
 		}
-		_, _ = w.Write([]byte(`{"elements":[{"type":"node","id":4,"lat":61.25,"lon":73.305}]}`))
+		_, _ = w.Write([]byte(`{"elements":[{"type":"node","id":4,"lat":61.25,"lon":73.305,"tags":{"traffic_signals:direction":"backward"}}]}`))
 	}))
 	defer server.Close()
 	cfg := Config{
@@ -160,7 +160,8 @@ func TestFillTrafficSignalsInExistingRoadCache(t *testing.T) {
 
 	cfg.OverpassURLs = nil
 	cached, err := Load(t.Context(), cfg, &logger)
-	if err != nil || !cached.TrafficSignalsLoaded || len(cached.TrafficSignals) != 1 || cached.TrafficSignals[0].ID != 4 {
+	if err != nil || !cached.TrafficSignalsLoaded || len(cached.TrafficSignals) != 1 || cached.TrafficSignals[0].ID != 4 ||
+		cached.TrafficSignals[0].SignalDirection != "backward" {
 		t.Fatalf("signal layer missing in offline cache: %+v, %v", cached, err)
 	}
 }

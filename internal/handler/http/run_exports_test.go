@@ -124,6 +124,12 @@ func TestRunExportsThroughGateway(t *testing.T) {
 						!reflect.DeepEqual(trip.Injected, append([]assessment.Event{}, last.Injected...)) {
 						t.Fatalf("archived trip %q differs from stream", plan.ID)
 					}
+					comparison := trip.Comparison
+					if comparison == nil || comparison.Reference == nil || comparison.Reference.Schedule != nil ||
+						comparison.Reference.PresetLateShiftSeconds != 75 || comparison.ScheduleMatchToleranceSeconds == nil ||
+						*comparison.ScheduleMatchToleranceSeconds != 10 {
+						t.Fatalf("unexpected preset reference or matching tolerances: %+v", comparison)
+					}
 					if plan.Scenario == assessment.Incidents {
 						checkImportedDeviations(t, plan.Path, trip.Samples, trip.Report.Deviations)
 					}
@@ -238,7 +244,8 @@ func TestRunExportsHistoricalDeviation(t *testing.T) {
 	}
 	want := assessment.Deviation{StartIndex: 0, EndIndex: 2, DurationSeconds: 10, MaxDistanceM: 85, Street: "Старая улица"}
 	if len(run.Trips) != 1 || !reflect.DeepEqual(run.Trips[0].Report.Deviations, []assessment.Deviation{want}) ||
-		bytes.Contains(data, []byte(`"plannedStart"`)) {
+		bytes.Contains(data, []byte(`"plannedStart"`)) || bytes.Contains(data, []byte(`"reference"`)) ||
+		bytes.Contains(data, []byte(`"scheduleMatchToleranceSeconds"`)) {
 		t.Fatalf("unexpected historical JSON: %s", data)
 	}
 	data, _ = runResponse(t, srv.Client(), srv.URL+path+"?format=csv", http.StatusOK)

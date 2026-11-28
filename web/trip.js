@@ -39,6 +39,13 @@ function attachTripDemo(map, liveLayers) {
 	const countInput = byID('live-count');
 	const intervalInput = byID('live-interval');
 	const schedule = byID('live-schedule');
+	const liveConfig = byID('live-config');
+	const liveStatus = byID('live-status');
+	const cancelFleet = byID('live-cancel');
+	const fleetScenario = byID('live-scenario');
+	const fleetEvents = byID('live-events');
+	const fleetRules = byID('live-rules');
+	const eventList = byID('live-event-list');
 	const trips = new Map();
 
 	function node(tag, value, parent) {
@@ -61,6 +68,11 @@ function attachTripDemo(map, liveLayers) {
 		const from = wholeMeters.format(event.plannedStart.distanceM);
 		const to = wholeMeters.format(event.plannedEnd.distanceM);
 		return 'По плану ' + (from === to ? from : from + ' → ' + to) + ' м от начала';
+	}
+
+	function scheduleToleranceText(rules) {
+		if (!Number.isFinite(rules?.earlySeconds) || !Number.isFinite(rules?.lateSeconds)) return '';
+		return '−' + rules.earlySeconds + ' / +' + rules.lateSeconds + ' с от плана';
 	}
 
 	function showReport(trip, box) {
@@ -106,7 +118,8 @@ function attachTripDemo(map, liveLayers) {
 		stops.className = 'trip__schedule';
 		stops.open = Boolean(scheduleOpen);
 		node('summary', 'График остановок', stops);
-		node('p', 'Допуск −' + report.earlySeconds + ' / +' + report.lateSeconds + ' с', stops);
+		const tolerance = scheduleToleranceText(report);
+		if (tolerance) node('p', 'Допуск ' + tolerance, stops);
 		const list = node('ul', '', stops);
 		for (const stop of report.stops) {
 			const delta = stop.actual && stop.deltaSeconds
@@ -115,7 +128,7 @@ function attachTripDemo(map, liveLayers) {
 				delta + ' · ' + stopStatuses[stop.status], list);
 		}
 
-		if (trip.status) showComparison(trip.comparison, report.stops, box);
+		if (trip.status) showComparison(trip.comparison, report, box);
 		if (trip.injected?.length) {
 			const truth = node('details', '', box);
 			node('summary', 'Заложенные события', truth);
@@ -126,14 +139,44 @@ function attachTripDemo(map, liveLayers) {
 		}
 	}
 
-	function showComparison(comparison, stops, box) {
+	function showComparison(comparison, report, box) {
 		const section = node('section', '', box);
 		node('h3', 'Сверка с разметкой', section);
 		if (!comparison) {
 			node('p', 'Результат сверки появится после финиша.', section);
 			return;
 		}
-		const { matches, missed, falsePositives } = comparison;
+		const active = scheduleToleranceText(report);
+		node('p', active ? 'Допуски проверки · ' + active : 'Допуски проверки расписания не сохранены.', section);
+		const reference = scheduleToleranceText(comparison.reference?.schedule);
+		const presetShift = comparison.reference?.presetLateShiftSeconds;
+		if (reference) {
+			node('p', 'Допуски эталонной разметки · ' + reference, section);
+		} else if (Number.isFinite(presetShift)) {
+			node('p', 'Эталонная разметка · в сценарии с нарушениями плановые прибытия сдвинуты на +' + presetShift + ' с.', section);
+		} else {
+			node('p', 'Допуски эталонной разметки не сохранены.', section);
+		}
+
+		const { thresholdM, minDeviationSeconds, minStopFraction, stops } = report;
+		const otherRules = [];
+		if (Number.isFinite(thresholdM) && Number.isFinite(minDeviationSeconds)) {
+			otherRules.push('порог схода ' + thresholdM + ' м, от ' + minDeviationSeconds + ' с');
+		}
+		if (Number.isFinite(minStopFraction)) {
+			const percent = minStopFraction.toLocaleString('ru-RU', { style: 'percent', maximumFractionDigits: 6 });
+			otherRules.push('минимум ' + percent + ' остановок');
+		}
+		if (otherRules.length) node('p', 'Правила проверки · ' + otherRules.join(' · '), section);
+
+		const matchTolerance = comparison.scheduleMatchToleranceSeconds;
+		if (Number.isFinite(matchTolerance)) {
+			node('p', 'Сопоставление событий расписания · до ' + matchTolerance +
+				' с между интервалами, если хотя бы у одного события нет индекса остановки.', section);
+		}
+		const matches = comparison.matches ?? [];
+		const missed = comparison.missed ?? [];
+		const falsePositives = comparison.falsePositives ?? [];
 		node('p', 'Совпадения · ' + matches.length + ' / Пропуски · ' + missed.length + ' / Ложные срабатывания · ' + falsePositives.length, section);
 		const list = node('ul', '', section);
 		for (const { detected, label } of matches) node('li', 'Совпадение · ' + eventDetails(detected, stops) + ' / разметка ' + range(label), list);
@@ -313,6 +356,7 @@ function attachTripDemo(map, liveLayers) {
 	countInput.addEventListener('input', () => {
 		intervalInput.max = Math.floor(86400 / Math.max(1, Number(countInput.value) - 1));
 		schedule.setCustomValidity('');
+		for (const field of eventList.querySelectorAll('[name="trips"]')) field.setCustomValidity('');
 	});
 	schedule.addEventListener('input', () => schedule.setCustomValidity(''));
 	byID('live-mode').addEventListener('change', syncScheduleMode);
@@ -330,119 +374,261 @@ function attachTripDemo(map, liveLayers) {
 
 	const randomGPS = byID('live-random-gps');
 	const gpsSeed = byID('live-gps-seed');
-	function syncGPSSeed() {
-		byID('live-gps-seed-field').hidden = !randomGPS.checked;
-		gpsSeed.disabled = !randomGPS.checked;
+
+	function syncScenario() {
+		const custom = fleetScenario.value === 'custom';
+		fleetEvents.hidden = fleetEvents.disabled = !custom;
+		fleetRules.hidden = fleetRules.disabled = !custom;
+		byID('live-gps-seed-field').hidden = gpsSeed.disabled = !custom && !randomGPS.checked;
 	}
-	randomGPS.addEventListener('change', syncGPSSeed);
+	fleetScenario.addEventListener('change', syncScenario);
+	randomGPS.addEventListener('change', syncScenario);
 	gpsSeed.addEventListener('input', () => gpsSeed.setCustomValidity(''));
-	syncGPSSeed();
+	syncScenario();
+
+	const eventIntensities = {
+		early: ['Множитель скорости (2)', 1.01, 4],
+		traffic: ['Множитель скорости (0,5)', 0.1, 0.99],
+		gps_noise: ['Максимальное смещение, м (20)', 1, 1000],
+		gps_spike: ['Смещение точки, м (400)', 1, 1000],
+		deviation: ['Удаление, которое нужно превысить, м (90)', 1, 1000],
+	};
+
+	function numberEvents() {
+		for (const [index, row] of Array.from(eventList.children).entries()) {
+			row.querySelector('legend').textContent = 'Событие ' + (index + 1);
+		}
+	}
+
+	byID('live-add-event').addEventListener('click', () => {
+		const row = byID('live-event-template').content.firstElementChild.cloneNode(true);
+		const field = (name) => row.querySelector('[name="' + name + '"]');
+		const tripNumbers = field('trips');
+		tripNumbers.addEventListener('input', () => tripNumbers.setCustomValidity(''));
+		field('kind').addEventListener('change', () => {
+			const kind = field('kind').value;
+			const duration = field('durationSeconds');
+			duration.disabled = kind === 'gps_spike';
+			duration.closest('label').hidden = duration.disabled;
+			duration.min = kind === 'deviation' ? 10 : 5;
+
+			const intensity = field('intensity');
+			const label = intensity.closest('label');
+			const settings = eventIntensities[kind];
+			label.hidden = intensity.disabled = !settings;
+			intensity.value = '';
+			if (settings) {
+				const [caption, min, max] = settings;
+				label.querySelector('span').textContent = caption;
+				intensity.min = min;
+				intensity.max = max;
+			}
+		});
+		row.querySelector('button').addEventListener('click', () => {
+			const next = row.nextElementSibling ?? row.previousElementSibling;
+			row.remove();
+			numberEvents();
+			(next?.querySelector('[name="trips"]') ?? byID('live-add-event')).focus();
+		});
+		eventList.append(row);
+		numberEvents();
+		tripNumbers.focus();
+	});
+
+	function parseTripNumbers(value, count) {
+		const trips = new Set();
+		for (const group of value.split(',')) {
+			const range = /^(\d+)(?:\s*[-–]\s*(\d+))?$/.exec(group.trim());
+			if (!range) return null;
+			const first = Number(range[1]);
+			const last = Number(range[2] ?? range[1]);
+			if (first < 1 || last > count || first > last) return null;
+			for (let trip = first; trip <= last; trip++) {
+				if (trips.has(trip)) return null;
+				trips.add(trip);
+			}
+		}
+		return [...trips];
+	}
+
+	function readFleetEvents(count) {
+		const events = [];
+		for (const row of eventList.children) {
+			const field = (name) => row.querySelector('[name="' + name + '"]');
+			const tripNumbers = field('trips');
+			const trips = parseTripNumbers(tripNumbers.value, count);
+			if (!trips) {
+				tripNumbers.setCustomValidity('Укажите номера от 1 до ' + count + ' без повторов. Диапазон записывается по возрастанию.');
+				tripNumbers.reportValidity();
+				return null;
+			}
+			const event = { trips, kind: field('kind').value, atSeconds: field('atSeconds').valueAsNumber };
+			const duration = field('durationSeconds');
+			const intensity = field('intensity');
+			if (!duration.disabled) event.durationSeconds = duration.valueAsNumber;
+			if (!intensity.disabled && intensity.value !== '') event.intensity = intensity.valueAsNumber;
+			events.push(event);
+		}
+		return events;
+	}
 
 	byID('live-form').addEventListener('submit', (event) => {
 		event.preventDefault();
-		const params = new URLSearchParams({ count: countInput.value, speed: byID('live-speed').value });
-		for (const route of byID('live-routes').selectedOptions) params.append('route_id', route.value);
+		const count = countInput.valueAsNumber;
+		const speed = byID('live-speed').valueAsNumber;
+		const routeIds = Array.from(byID('live-routes').selectedOptions, (route) => route.value);
+		const params = new URLSearchParams({ count, speed });
+		for (const id of routeIds) params.append('route_id', id);
+		const launch = { count, speed, routeIds };
 		if (!schedule.disabled) {
 			const departures = schedule.value.trim().split(/\r?\n/).map((line) => localDeparture(line.trim()));
 			const times = departures.map(Date.parse);
-			if (departures.length !== Number(countInput.value) || departures.some((value) => !value) ||
+			if (departures.length !== count || departures.some((value) => !value) ||
 				Math.max(...times) - Math.min(...times) > 86400000) {
 				schedule.setCustomValidity('Укажите время выезда для каждого автобуса. Размах расписания — до 24 часов.');
 				schedule.reportValidity();
 				return;
 			}
 			for (const departure of departures) params.append('departure', departure);
+			launch.departures = departures;
 		} else {
-			const start = byID('live-start');
-			const departure = localDeparture(start.value);
+			const departure = localDeparture(byID('live-start').value);
 			if (!departure) {
-				byID('live-status').textContent = 'Укажите дату первого выезда с годом от 1 до 9998.';
+				liveStatus.textContent = 'Укажите дату первого выезда с годом от 1 до 9998.';
 				return;
 			}
 			params.set('start_at', departure);
 			params.set('start_interval_s', intervalInput.value);
+			launch.startAt = departure;
+			launch.startIntervalSeconds = intervalInput.valueAsNumber;
 		}
-		if (randomGPS.checked) {
-			if (BigInt(gpsSeed.value) > 18446744073709551615n) {
+		let seed;
+		if (!gpsSeed.disabled) {
+			seed = BigInt(gpsSeed.value);
+			if (seed > 18446744073709551615n) {
 				gpsSeed.setCustomValidity('Максимальное значение seed — 18446744073709551615.');
 				gpsSeed.reportValidity();
 				return;
 			}
-			params.set('gps_gap_seed', gpsSeed.value);
 		}
-		startFleet(params);
+		if (fleetScenario.value === 'custom') {
+			const events = readFleetEvents(count);
+			if (!events) return;
+			const rules = {};
+			for (const input of fleetRules.querySelectorAll('input')) {
+				if (input.value !== '') rules[input.name] = input.valueAsNumber;
+			}
+			const settings = { ...launch, randomGPSGaps: randomGPS.checked, events, rules };
+			// Go expects an unquoted uint64. BigInt preserves it through serialization.
+			const body = '{"seed":' + seed.toString() + ',' + JSON.stringify(settings).slice(1);
+			startFleet({
+				method: 'POST', headers: { 'Content-Type': 'application/json' }, body,
+			});
+		} else {
+			if (randomGPS.checked) params.set('gps_gap_seed', seed.toString());
+			startFleet({}, params);
+		}
 	});
-	byID('live-quick').addEventListener('click', () => startFleet(new URLSearchParams({ speed: '600' })));
+	byID('live-quick').addEventListener('click', () => startFleet({}, new URLSearchParams({ speed: '600' })));
 
-	function startFleet(params) {
-		byID('live-config').open = false;
-		stream?.close();
+	function stopFleet() {
+		const active = stream;
+		stream = undefined;
+		active?.abort();
+		if (document.activeElement === cancelFleet) liveConfig.querySelector('summary').focus();
+		cancelFleet.hidden = true;
+	}
+
+	cancelFleet.addEventListener('click', () => {
+		stopFleet();
+		liveStatus.textContent = 'Прогон остановлен.';
+	});
+
+	async function startFleet(options, params) {
+		const focusCancel = liveConfig.contains(document.activeElement);
+		stopFleet();
+		liveConfig.open = false;
 		trips.clear();
 		fleetMarkers.clearLayers();
 		fleetBounds = L.latLngBounds([]);
 		runId = completedAt = undefined;
 		selection.replaceChildren();
+		byID('live-report').replaceChildren();
 		byID('live-result').hidden = true;
 		byID('live-export').hidden = true;
 		resetMap();
-		const status = byID('live-status');
-		status.textContent = 'Подключаемся к симуляции…';
-		const source = new EventSource('/api/v1/demo/trips/stream?' + params);
-		stream = source;
-		source.onmessage = ({ data }) => {
-			if (stream !== source) return;
-			const frame = JSON.parse(data);
-			if (frame.plans) {
-				runId = frame.runId;
-				byID('live-id').textContent = 'Прогон ' + runId;
-				byID('live-bar').max = frame.plans.length;
-				for (const plan of frame.plans) {
-					const option = new Option('', plan.id);
-					trips.set(plan.id, { plan, ...plan, option, telemetry: [] });
-					selection.add(option);
-					for (const point of plan.path) fleetBounds.extend(latLng(point));
+		const controller = new AbortController();
+		stream = controller;
+		cancelFleet.hidden = false;
+		if (focusCancel) cancelFleet.focus();
+		liveStatus.textContent = 'Подключаемся к симуляции…';
+		const url = '/api/v1/demo/trips/stream' + (params ? '?' + params : '');
+		try {
+			const response = await fetch(url, { ...options, signal: controller.signal });
+			if (!response.ok) {
+				const message = (await response.text()).trim();
+				throw new Error('HTTP ' + response.status + (message ? ' · ' + message : ''));
+			}
+			if (!response.body || response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'text/event-stream') {
+				throw new Error('Сервер не открыл поток симуляции.');
+			}
+			for await (const data of readFleetEventsStream(response.body)) {
+				if (stream !== controller) return;
+				const frame = JSON.parse(data);
+				showFleetFrame(frame);
+				if (frame.done) {
+					completedAt = frame.completedAt;
+					liveStatus.textContent = 'Прогон завершён · ' + localDateTime.format(new Date(completedAt)) + ' (Сургут, время симуляции)';
+					byID('live-export').hidden = false;
+					return;
 				}
-				status.textContent = 'Симуляция запущена';
 			}
-			for (const { id, samples, ...update } of frame.updates) {
-				const trip = trips.get(id);
-				trip.telemetry.push(...samples);
-				trip.lastUpdate = update;
-				Object.assign(trip, update);
-				const result = trip.gpsUnavailable ? gpsUnavailableLabel :
-					trip.status === 'completed' ? (trip.report.passed ? 'Зачёт' : 'Незачёт') : tripStatuses[trip.status];
-				trip.option.text = busLabel(trip) + ' · ' + result;
+			throw new Error('Поток завершился до получения итога. Запустите новый прогон.');
+		} catch (error) {
+			if (stream === controller) liveStatus.textContent = 'Ошибка прогона · ' + error.message;
+		} finally {
+			if (stream === controller) stopFleet();
+		}
+	}
+
+	function showFleetFrame(frame) {
+		if (frame.plans) {
+			runId = frame.runId;
+			byID('live-id').textContent = 'Прогон ' + runId;
+			byID('live-bar').max = frame.plans.length;
+			for (const plan of frame.plans) {
+				const option = new Option('', plan.id);
+				trips.set(plan.id, { plan, ...plan, option, telemetry: [] });
+				selection.add(option);
+				for (const point of plan.path) fleetBounds.extend(latLng(point));
 			}
-			const totals = { waiting: 0, running: 0, completed: 0, passed: 0, gpsUnavailable: 0 };
-			for (const trip of trips.values()) {
-				totals[trip.status]++;
-				if (trip.report.passed) totals.passed++;
-				if (trip.gpsUnavailable) totals.gpsUnavailable++;
-			}
-			byID('live-bar').value = totals.completed;
-			byID('live-progress').textContent = clock(frame.at) + ' · завершено ' + totals.completed + '/' + trips.size +
-				' · в пути ' + totals.running + ' · ожидают ' + totals.waiting +
-				' · зачёт ' + totals.passed + ' · незачёт ' + (totals.completed - totals.passed) +
-				(totals.gpsUnavailable ? ' · ' + gpsUnavailableLabel + ' · ' + totals.gpsUnavailable : '');
-			const selectedChanged = frame.updates.some(({ id }) => id === selection.value);
-			if (selectedChanged) showReport(trips.get(selection.value), byID('live-report'));
-			byID('live-result').hidden = false;
-			drawLive(false, selectedChanged);
-			if (frame.plans && livePanel.open) fitBounds(fleetBounds);
-			if (frame.done) {
-				source.close();
-				stream = undefined;
-				completedAt = frame.completedAt;
-				status.textContent = 'Прогон завершён · ' + localDateTime.format(new Date(completedAt)) + ' (Сургут, время симуляции)';
-				byID('live-export').hidden = false;
-			}
-		};
-		source.onerror = () => {
-			if (stream !== source) return;
-			source.close();
-			stream = undefined;
-			status.textContent = 'Поток прерван. Запустите новый прогон.';
-		};
+			liveStatus.textContent = 'Симуляция запущена';
+		}
+		for (const { id, samples, ...update } of frame.updates) {
+			const trip = trips.get(id);
+			trip.telemetry.push(...samples);
+			trip.lastUpdate = update;
+			Object.assign(trip, update);
+			const result = trip.gpsUnavailable ? gpsUnavailableLabel :
+				trip.status === 'completed' ? (trip.report.passed ? 'Зачёт' : 'Незачёт') : tripStatuses[trip.status];
+			trip.option.text = busLabel(trip) + ' · ' + result;
+		}
+		const totals = { waiting: 0, running: 0, completed: 0, passed: 0, gpsUnavailable: 0 };
+		for (const trip of trips.values()) {
+			totals[trip.status]++;
+			if (trip.report.passed) totals.passed++;
+			if (trip.gpsUnavailable) totals.gpsUnavailable++;
+		}
+		byID('live-bar').value = totals.completed;
+		byID('live-progress').textContent = clock(frame.at) + ' · завершено ' + totals.completed + '/' + trips.size +
+			' · в пути ' + totals.running + ' · ожидают ' + totals.waiting +
+			' · зачёт ' + totals.passed + ' · незачёт ' + (totals.completed - totals.passed) +
+			(totals.gpsUnavailable ? ' · ' + gpsUnavailableLabel + ' · ' + totals.gpsUnavailable : '');
+		const selectedChanged = frame.updates.some(({ id }) => id === selection.value);
+		if (selectedChanged) showReport(trips.get(selection.value), byID('live-report'));
+		byID('live-result').hidden = false;
+		drawLive(false, selectedChanged);
+		if (frame.plans && livePanel.open) fitBounds(fleetBounds);
 	}
 
 	byID('live-export').addEventListener('click', () => {
@@ -499,4 +685,40 @@ function attachTripDemo(map, liveLayers) {
 		byID('live-run').disabled = !routes.length;
 		byID('live-quick').disabled = !routes.length;
 	};
+}
+
+async function* readFleetEventsStream(body) {
+	const reader = body.getReader();
+	const decoder = new TextDecoder();
+	let buffer = '';
+	let data = [];
+	let type = '';
+	try {
+		while (true) {
+			const { value, done } = await reader.read();
+			buffer += decoder.decode(value, { stream: !done });
+			// A CR at a chunk boundary may be the first half of CRLF.
+			const lineEnding = done ? /\r\n|[\r\n]/g : /\r\n|\r(?![\n]|$)|\n/g;
+			let offset = 0;
+			for (const ending of buffer.matchAll(lineEnding)) {
+				const line = buffer.slice(offset, ending.index);
+				offset = ending.index + ending[0].length;
+				if (!line) {
+					if (data.length && (!type || type === 'message')) yield data.join('\n');
+					data = [];
+					type = '';
+					continue;
+				}
+				const colon = line.indexOf(':');
+				const field = colon === -1 ? line : line.slice(0, colon);
+				const value = colon === -1 ? '' : line.slice(colon + 1).replace(/^ /, '');
+				if (field === 'data') data.push(value);
+				if (field === 'event') type = value;
+			}
+			buffer = buffer.slice(offset);
+			if (done) return;
+		}
+	} finally {
+		reader.releaseLock();
+	}
 }

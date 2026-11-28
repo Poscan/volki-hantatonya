@@ -58,9 +58,10 @@ func (c Config) Validate() error {
 
 // Node — узел OSM.
 type Node struct {
-	ID  int64   `json:"id"`
-	Lat float64 `json:"lat"`
-	Lon float64 `json:"lon"`
+	ID              int64   `json:"id"`
+	Lat             float64 `json:"lat"`
+	Lon             float64 `json:"lon"`
+	SignalDirection string  `json:"-"`
 }
 
 // Way — линия OSM: последовательность узлов и теги.
@@ -368,7 +369,7 @@ func parse(raw []byte) (*Data, error) {
 			node := Node{ID: el.ID, Lat: el.Lat, Lon: el.Lon}
 			data.Nodes[el.ID] = node
 			if el.Tags["highway"] == "traffic_signals" {
-				data.TrafficSignals = append(data.TrafficSignals, node)
+				data.TrafficSignals = append(data.TrafficSignals, trafficSignalNode(el))
 			}
 			if kind := stopKind(el.Tags); kind != 0 {
 				data.Stops = append(data.Stops, Stop{ID: el.ID, Lat: el.Lat, Lon: el.Lon, Name: stopName(el.Tags), Kind: kind})

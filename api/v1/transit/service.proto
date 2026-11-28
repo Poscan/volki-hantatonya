@@ -138,7 +138,7 @@ message Vehicle {
   // Азимут движения, градусы от севера
   double bearing = 6;
   double speed_kmh = 7;
-  // moving / at_stop
+  // moving / at_stop / at_signal
   string status = 8;
   string next_stop_id = 9;
   string next_stop_name = 10;
@@ -163,4 +163,6 @@ message VehiclesSnapshot {
   repeated Vehicle vehicles = 2;
   // Шаг эмуляции: клиенту — за сколько анимировать переход к следующему снимку
   int32 tick_ms = 3;
+  // Время эмуляции для положений автобусов и фаз светофоров.
+  google.protobuf.Timestamp simulation_at = 4;
 }

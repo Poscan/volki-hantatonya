@@ -22,6 +22,8 @@ type Route struct {
 	SegmentStreet []string
 	// Stops — остановки по пробегу от начала кольца, по возрастанию Distance
 	Stops []Stop
+	// Signals — проезды через светофоры в порядке пробега по кольцу.
+	Signals []SignalPass
 	// Vehicles — сколько автобусов выпускать на маршрут
 	Vehicles int
 }
@@ -38,12 +40,19 @@ type Stop struct {
 	Distance float64
 }
 
+// SignalPass — положение светофора на одном проезде маршрута.
+type SignalPass struct {
+	Distance float64
+	Offset   int // смещение фазы в секундах
+}
+
 // VehicleStatus — что делает автобус.
 type VehicleStatus string
 
 const (
-	VehicleMoving VehicleStatus = "moving"
-	VehicleAtStop VehicleStatus = "at_stop"
+	VehicleMoving   VehicleStatus = "moving"
+	VehicleAtStop   VehicleStatus = "at_stop"
+	VehicleAtSignal VehicleStatus = "at_signal"
 )
 
 // Vehicle — автобус на линии: состояние на момент UpdatedAt.

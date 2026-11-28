@@ -2,8 +2,10 @@
 package transit
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"slices"
 
 	"surgut-transit/internal/model"
 	"surgut-transit/internal/service/simulator"
@@ -32,19 +34,14 @@ type Routes interface {
 	FindByID(id string) *model.Route
 }
 
-type Vehicles interface {
-	FindAll(routeID string) []model.Vehicle
-}
-
 type Service struct {
-	network  model.Network
-	routes   Routes
-	vehicles Vehicles
-	sim      *simulator.Simulator
+	network model.Network
+	routes  Routes
+	sim     *simulator.Simulator
 }
 
-func NewService(network model.Network, routes Routes, vehicles Vehicles, sim *simulator.Simulator) *Service {
-	return &Service{network: network, routes: routes, vehicles: vehicles, sim: sim}
+func NewService(network model.Network, routes Routes, sim *simulator.Simulator) *Service {
+	return &Service{network: network, routes: routes, sim: sim}
 }
 
 func (s *Service) Network() model.Network { return s.network }
@@ -60,15 +57,33 @@ func (s *Service) Route(id string) (*model.Route, error) {
 	return r, nil
 }
 
-// Vehicles — текущие положения; routeID != "" — только этого маршрута.
-func (s *Service) Vehicles(routeID string) ([]model.Vehicle, error) {
+// Vehicles — последний снимок; routeID != "" — только для этого маршрута.
+func (s *Service) Vehicles(routeID string) (simulator.Snapshot, error) {
 	if routeID != "" {
 		if _, err := s.Route(routeID); err != nil {
-			return nil, err
+			return simulator.Snapshot{}, err
 		}
 	}
 
-	return s.vehicles.FindAll(routeID), nil
+	snap := filterSnapshot(s.sim.CurrentSnapshot(), routeID)
+	snap.Vehicles = slices.Clone(snap.Vehicles)
+	slices.SortFunc(snap.Vehicles, func(a, b model.Vehicle) int { return cmp.Compare(a.ID, b.ID) })
+
+	return snap, nil
+}
+
+func filterSnapshot(snap simulator.Snapshot, routeID string) simulator.Snapshot {
+	if routeID == "" {
+		return snap
+	}
+	vehicles := make([]model.Vehicle, 0)
+	for _, vehicle := range snap.Vehicles {
+		if vehicle.RouteID == routeID {
+			vehicles = append(vehicles, vehicle)
+		}
+	}
+	snap.Vehicles = vehicles
+	return snap
 }
 
 // Watch вызывает fn на каждый снимок положений до отмены ctx или ошибки fn.
@@ -90,16 +105,7 @@ func (s *Service) Watch(ctx context.Context, routeID string, fn func(simulator.S
 			if !ok {
 				return nil
 			}
-			if routeID != "" {
-				filtered := make([]model.Vehicle, 0, len(snap.Vehicles))
-				for _, v := range snap.Vehicles {
-					if v.RouteID == routeID {
-						filtered = append(filtered, v)
-					}
-				}
-				snap.Vehicles = filtered
-			}
-			if err := fn(snap); err != nil {
+			if err := fn(filterSnapshot(snap, routeID)); err != nil {
 				return err
 			}
 		}

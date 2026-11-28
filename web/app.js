@@ -7,12 +7,10 @@
 	const API = '/api/v1';
 	const STOPS_MIN_ZOOM = 14;
 	const gpsUnavailableLabel = 'GPS недоступен';
-	const TRAFFIC_SIGNAL_PHASES = [
-		{ color: 'red', label: 'Красный', seconds: 30 },
-		{ color: 'green', label: 'Зелёный', seconds: 26 },
-		{ color: 'yellow', label: 'Жёлтый', seconds: 4 },
-	];
-	const TRAFFIC_SIGNAL_CYCLE = TRAFFIC_SIGNAL_PHASES.reduce((total, phase) => total + phase.seconds, 0);
+	const trafficSignalLabels = { red: 'Красный', green: 'Зелёный', yellow: 'Жёлтый' };
+	let trafficSignalPhases = [];
+	let trafficSignalCycle = 0;
+	let simulationSecond = null;
 
 	const state = {
 		routes: new Map(), // id -> {route, line, stops: L.LayerGroup, visible, item}
@@ -81,9 +79,10 @@
 		map.getContainer().classList.toggle('traffic-signals-compact', map.getZoom() < 14);
 	}
 
-	function trafficSignalPhase(second, offset) {
-		let elapsed = (second + offset) % TRAFFIC_SIGNAL_CYCLE;
-		for (const phase of TRAFFIC_SIGNAL_PHASES) {
+	function trafficSignalPhase(offset) {
+		if (simulationSecond === null || !trafficSignalCycle) return null;
+		let elapsed = ((simulationSecond + offset) % trafficSignalCycle + trafficSignalCycle) % trafficSignalCycle;
+		for (const phase of trafficSignalPhases) {
 			if (elapsed < phase.seconds) return { ...phase, remaining: phase.seconds - elapsed };
 			elapsed -= phase.seconds;
 		}
@@ -91,11 +90,11 @@
 
 	function updateTrafficSignals() {
 		if (!map.hasLayer(trafficSignalLayer)) return;
-		const second = Math.floor(Date.now() / 1000);
 		for (const { marker, offset } of trafficSignalMarkers) {
 			const icon = marker.getElement();
 			if (!icon) continue;
-			const phase = trafficSignalPhase(second, offset);
+			const phase = trafficSignalPhase(offset);
+			if (!phase) continue;
 			icon.dataset.phase = phase.color;
 			icon.querySelector('.traffic-signal-timer').textContent = phase.remaining + ' с';
 			if (marker.isTooltipOpen()) marker.getTooltip().update();
@@ -103,12 +102,8 @@
 	}
 
 	function trafficSignalTooltip(phase) {
-		return 'Симуляция: ' + phase.label + ' · до переключения ' + phase.remaining + ' с';
-	}
-
-	function tickTrafficSignals() {
-		updateTrafficSignals();
-		setTimeout(tickTrafficSignals, 1000 - Date.now() % 1000);
+		return phase ? 'Симуляция: ' + trafficSignalLabels[phase.color] + ' · до переключения ' + phase.remaining + ' с' :
+			'Симуляция фаз';
 	}
 
 	async function loadTrafficSignals() {
@@ -119,21 +114,22 @@
 				status.textContent = '· нет данных';
 				return;
 			}
+			trafficSignalPhases = data.phases;
+			trafficSignalCycle = trafficSignalPhases.reduce((total, phase) => total + phase.seconds, 0);
 			const icon = L.divIcon({
 				className: 'traffic-signal-marker',
 				html: '<span class="traffic-signal-timer"></span>',
 				iconSize: [10, 10], iconAnchor: [5, 5],
 			});
 			for (const signal of data.signals) {
-				// Stagger the phases by OSM ID so they stay stable across reloads.
-				const offset = (signal.id % TRAFFIC_SIGNAL_CYCLE) * 17 % TRAFFIC_SIGNAL_CYCLE;
+				const { offset } = signal;
 				const marker = L.marker([signal.lat, signal.lon], { icon, keyboard: false })
-					.bindTooltip(() => trafficSignalTooltip(trafficSignalPhase(Math.floor(Date.now() / 1000), offset)), { direction: 'top' })
+					.bindTooltip(() => trafficSignalTooltip(trafficSignalPhase(offset)), { direction: 'top' })
 					.addTo(trafficSignalLayer);
 				trafficSignalMarkers.push({ marker, offset });
 			}
 			status.textContent = '· ' + data.signals.length;
-			if (trafficSignalMarkers.length) tickTrafficSignals();
+			updateTrafficSignals();
 		} catch (err) {
 			console.warn('traffic signals:', err);
 			status.textContent = '· недоступны';
@@ -264,7 +260,8 @@
 	function popupHTML(v) {
 		const route = state.routes.get(v.route_id);
 		const status = v.gps_unavailable ? gpsUnavailableLabel + ' · последняя известная позиция' :
-			v.status === 'at_stop' ? 'стоит на остановке' : 'в пути';
+			v.status === 'at_stop' ? 'стоит на остановке' :
+			v.status === 'at_signal' ? 'ожидает зелёного сигнала' : 'в пути';
 		return `<div class="popup">
 			<b>№ ${escapeHTML(v.route_number)}</b> · ${escapeHTML(v.plate)}
 			<table>
@@ -292,6 +289,11 @@
 
 	function applySnapshot(snap) {
 		if (snap.tick_ms) state.tickMs = snap.tick_ms;
+		const second = Math.floor(Date.parse(snap.simulation_at) / 1000);
+		if (Number.isFinite(second) && second !== simulationSecond) {
+			simulationSecond = second;
+			updateTrafficSignals();
+		}
 		const now = performance.now();
 		const seen = new Set();
 
@@ -347,7 +349,7 @@
 	}
 
 	function updateStats(vehicles) {
-		const moving = vehicles.filter((v) => !v.gps_unavailable && v.status !== 'at_stop');
+		const moving = vehicles.filter((v) => !v.gps_unavailable && v.status === 'moving');
 		const unavailable = vehicles.filter((v) => v.gps_unavailable).length;
 		const avg = moving.length ? moving.reduce((s, v) => s + (v.speed_kmh || 0), 0) / moving.length : 0;
 		el('stat-buses').textContent = vehicles.length;

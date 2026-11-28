@@ -58,6 +58,10 @@ type generatedScenario struct {
 	expectedStops []Event
 }
 
+func scenarioReferenceSchedule() ScheduleTolerances {
+	return ScheduleTolerances{EarlySeconds: 30, LateSeconds: 60}
+}
+
 // ErrNoDetour means a requested excursion cannot be generated on the road graph.
 var ErrNoDetour = errors.New("не удалось построить объезд по дорожному графу")
 
@@ -202,8 +206,8 @@ func generateScenario(route *model.Route, graph *roadnet.Graph, cfg ScenarioConf
 		return samples[i].At
 	}
 	// Evaluate the planned service time after applying motion, before any GPS
-	// corruption. The comparison reference uses the standard schedule tolerances.
-	reference := DefaultRules()
+	// corruption, using fixed tolerances independent of the detector rules.
+	reference := scenarioReferenceSchedule()
 	for i, stop := range checkpoints {
 		slot := int(stop.Planned.Sub(cfg.PlannedAt) / SampleInterval)
 		arrival := slotStart(slot)

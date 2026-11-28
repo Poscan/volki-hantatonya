@@ -8,25 +8,34 @@ import (
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"google.golang.org/grpc"
 
-	"surgut-transit/pkg/geo"
+	"surgut-transit/internal/trafficsignal"
 	"surgut-transit/pkg/osm"
 )
 
+type trafficSignal struct {
+	osm.Node
+	Offset int `json:"offset"`
+}
+
 type trafficSignalsResponse struct {
-	Available bool       `json:"available"`
-	Signals   []osm.Node `json:"signals"`
+	Available bool                  `json:"available"`
+	Signals   []trafficSignal       `json:"signals"`
+	Phases    []trafficsignal.Phase `json:"phases"`
 }
 
 type TrafficSignals struct {
 	response trafficSignalsResponse
 }
 
-func NewTrafficSignals(data *osm.Data, bounds geo.BBox) *TrafficSignals {
-	response := trafficSignalsResponse{Available: data.TrafficSignalsLoaded, Signals: []osm.Node{}}
-	for _, node := range data.TrafficSignals {
-		if bounds.Contains(geo.Point{Lat: node.Lat, Lon: node.Lon}) {
-			response.Signals = append(response.Signals, node)
-		}
+func NewTrafficSignals(available bool, signals []osm.Node) *TrafficSignals {
+	phases := trafficsignal.Phases()
+	response := trafficSignalsResponse{
+		Available: available,
+		Signals:   make([]trafficSignal, 0, len(signals)),
+		Phases:    phases[:],
+	}
+	for _, node := range signals {
+		response.Signals = append(response.Signals, trafficSignal{Node: node, Offset: trafficsignal.Offset(node.ID)})
 	}
 	return &TrafficSignals{response: response}
 }

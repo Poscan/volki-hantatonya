@@ -23,7 +23,7 @@ func loadCachedTrafficSignals(ctx context.Context, cfg Config, data *Data, logge
 	defer cancel()
 	client := newHTTPClient(5 * time.Second)
 	defer client.CloseIdleConnections()
-	query := `[out:json][timeout:5];node["highway"="traffic_signals"]` + bboxQuery(cfg.BBox) + ";out skel;"
+	query := `[out:json][timeout:5];node["highway"="traffic_signals"]` + bboxQuery(cfg.BBox) + ";out body;"
 	for _, endpoint := range cfg.OverpassURLs {
 		if ctx.Err() != nil {
 			return
@@ -41,7 +41,7 @@ func loadCachedTrafficSignals(ctx context.Context, cfg Config, data *Data, logge
 		}
 		for _, el := range result.Elements {
 			if el.Type == "node" && cfg.BBox.Contains(geo.Point{Lat: el.Lat, Lon: el.Lon}) {
-				data.TrafficSignals = append(data.TrafficSignals, Node{ID: el.ID, Lat: el.Lat, Lon: el.Lon})
+				data.TrafficSignals = append(data.TrafficSignals, trafficSignalNode(el))
 			}
 		}
 		data.TrafficSignalsLoaded = true
@@ -50,4 +50,8 @@ func loadCachedTrafficSignals(ctx context.Context, cfg Config, data *Data, logge
 		}
 		return
 	}
+}
+
+func trafficSignalNode(el element) Node {
+	return Node{ID: el.ID, Lat: el.Lat, Lon: el.Lon, SignalDirection: el.Tags["traffic_signals:direction"]}
 }

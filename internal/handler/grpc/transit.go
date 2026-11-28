@@ -68,34 +68,17 @@ func (h *TransitHandler) GetRoute(_ context.Context, req *pb.GetRouteRequest) (*
 }
 
 func (h *TransitHandler) ListVehicles(_ context.Context, req *pb.ListVehiclesRequest) (*pb.VehiclesSnapshot, error) {
-	vehicles, err := h.service.Vehicles(req.GetRouteId())
+	snap, err := h.service.Vehicles(req.GetRouteId())
 	if err != nil {
 		return nil, err
 	}
 
-	snap := &pb.VehiclesSnapshot{TickMs: h.service.TickMS(), Vehicles: make([]*pb.Vehicle, 0, len(vehicles))}
-	for _, v := range vehicles {
-		snap.Vehicles = append(snap.Vehicles, h.toVehicle(v))
-		if snap.At == nil || v.UpdatedAt.After(snap.At.AsTime()) {
-			snap.At = timestamppb.New(v.UpdatedAt)
-		}
-	}
-
-	return snap, nil
+	return h.toSnapshot(snap), nil
 }
 
 func (h *TransitHandler) StreamVehicles(req *pb.StreamVehiclesRequest, stream grpclib.ServerStreamingServer[pb.VehiclesSnapshot]) error {
 	err := h.service.Watch(stream.Context(), req.GetRouteId(), func(s simulator.Snapshot) error {
-		snap := &pb.VehiclesSnapshot{
-			At:       timestamppb.New(s.At),
-			TickMs:   h.service.TickMS(),
-			Vehicles: make([]*pb.Vehicle, 0, len(s.Vehicles)),
-		}
-		for _, v := range s.Vehicles {
-			snap.Vehicles = append(snap.Vehicles, h.toVehicle(v))
-		}
-
-		return stream.Send(snap)
+		return stream.Send(h.toSnapshot(s))
 	})
 	// у потоков нет unary-интерсептора ошибок: переводим доменные ошибки здесь
 	if apiErr, ok := err.(errs.APIError); ok {
@@ -103,6 +86,19 @@ func (h *TransitHandler) StreamVehicles(req *pb.StreamVehiclesRequest, stream gr
 	}
 
 	return err
+}
+
+func (h *TransitHandler) toSnapshot(s simulator.Snapshot) *pb.VehiclesSnapshot {
+	snap := &pb.VehiclesSnapshot{
+		At:           timestamppb.New(s.At),
+		SimulationAt: timestamppb.New(s.SimulationAt),
+		TickMs:       h.service.TickMS(),
+		Vehicles:     make([]*pb.Vehicle, 0, len(s.Vehicles)),
+	}
+	for _, vehicle := range s.Vehicles {
+		snap.Vehicles = append(snap.Vehicles, h.toVehicle(vehicle))
+	}
+	return snap
 }
 
 func (h *TransitHandler) toVehicle(v model.Vehicle) *pb.Vehicle {

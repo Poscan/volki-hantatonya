@@ -301,6 +301,10 @@ h1 { margin: 0; font-size: 17px; }
 .trip__config > summary { font-size: 13px; }
 .trip__fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
 .trip__fields:has(input[type="datetime-local"]) { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+.trip__fieldset { min-width: 0; margin: 0; padding: 8px; border: 1px solid var(--line); border-radius: 6px; }
+.trip__fieldset legend { padding: 0 4px; font-size: 12px; font-weight: 600; }
+.trip__event { display: grid; gap: 8px; margin-bottom: 8px; }
+.trip__event button { justify-self: start; }
 .trip textarea { resize: vertical; }
 .trip progress { width: 100%; accent-color: #1565c0; }
 .trip__legend .trip__finished { background: #087e69; }

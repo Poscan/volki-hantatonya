@@ -25,6 +25,7 @@ type Edge struct {
 	// SpeedMS — допустимая скорость на участке, м/с
 	SpeedMS float64
 	Way     int32 // индекс в Graph.WayNames
+	Forward bool  // направление в порядке узлов линии OSM
 }
 
 // Graph — граф улиц. Узлы индексируются плотно с 0.
@@ -99,11 +100,11 @@ func Build(data *osm.Data, bbox geo.BBox) (*Graph, error) {
 			length := geo.Distance(g.Points[a], g.Points[b])
 			e := Edge{Length: length, Cost: length * class.penalty, SpeedMS: speed / 3.6, Way: wayIdx}
 			if forward {
-				e.To = b
+				e.To, e.Forward = b, true
 				g.Out[a] = append(g.Out[a], e)
 			}
 			if backward {
-				e.To = a
+				e.To, e.Forward = a, false
 				g.Out[b] = append(g.Out[b], e)
 			}
 		}

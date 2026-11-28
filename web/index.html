@@ -57,6 +57,13 @@
 							<textarea id="trip-live-schedule" rows="4" placeholder="2026-01-01 08:00" aria-describedby="trip-live-schedule-hint" required disabled></textarea>
 							<span id="trip-live-schedule-hint">По одной строке на автобус. Формат ГГГГ-ММ-ДД ЧЧ:ММ. Размах до 24 часов.</span>
 						</label>
+						<label>Сценарий
+							<select id="trip-live-scenario" aria-describedby="trip-live-scenario-hint">
+								<option value="standard">Стандартный</option>
+								<option value="custom">Настраиваемый</option>
+							</select>
+						</label>
+						<p id="trip-live-scenario-hint">В стандартном сценарии нарушения заданы заранее. В настраиваемом действуют выбранные события и правила зачёта.</p>
 						<label class="trip__toggle">
 							<input id="trip-live-random-gps" type="checkbox">
 							<span>Случайное пропадание GPS</span>
@@ -64,10 +71,70 @@
 						<label id="trip-live-gps-seed-field" hidden>Seed
 							<input id="trip-live-gps-seed" type="text" inputmode="numeric" pattern="[0-9]{1,20}" value="42" required disabled>
 						</label>
+						<fieldset id="trip-live-rules" class="trip__fieldset" hidden disabled>
+							<legend>Правила зачёта</legend>
+							<p>Пустое поле сохраняет допуск по умолчанию, указанный в скобках.</p>
+							<div class="trip__fields">
+								<label>Отклонение от маршрута, м (65)
+									<input name="thresholdM" type="number" min="0" step="any">
+								</label>
+								<label>Длительность схода, с (10)
+									<input name="minDeviationSeconds" type="number" min="0" max="9223372036">
+								</label>
+								<label>Опережение, с (30)
+									<input name="earlySeconds" type="number" min="0" max="9223372036">
+								</label>
+								<label>Опоздание, с (60)
+									<input name="lateSeconds" type="number" min="0" max="9223372036">
+								</label>
+								<label>Доля посещённых остановок (1)
+									<input name="minStopFraction" type="number" min="0" max="1" step="any">
+								</label>
+							</div>
+						</fieldset>
+						<fieldset id="trip-live-events" class="trip__fieldset" hidden disabled>
+							<legend>События по рейсам</legend>
+							<p id="trip-live-events-hint">Укажите номера рейсов через запятую или диапазоном, например 1, 3–5. Номера идут по порядку списка выездов. Время события отсчитывается от планового выезда и кратно 5 секундам.</p>
+							<div id="trip-live-event-list"></div>
+							<button id="trip-live-add-event" class="link-btn" type="button">Добавить событие</button>
+							<template id="trip-live-event-template">
+								<fieldset class="trip__fieldset trip__event">
+									<legend>Событие</legend>
+									<label>Номера рейсов
+										<input name="trips" type="text" aria-describedby="trip-live-events-hint" required>
+									</label>
+									<label>Тип события
+										<select name="kind">
+											<option value="delay">Задержка</option>
+											<option value="early">Разгон</option>
+											<option value="traffic">Пробка</option>
+											<option value="gps_noise">Шум GPS</option>
+											<option value="gps_spike">Выброс GPS</option>
+											<option value="gps_gap">Пропадание GPS</option>
+											<option value="deviation">Объезд</option>
+										</select>
+									</label>
+									<div class="trip__fields">
+										<label>Начало, с
+											<input name="atSeconds" type="number" min="0" max="86400" step="5" value="0" required>
+										</label>
+										<label data-duration>Длительность, с
+											<input name="durationSeconds" type="number" min="5" max="86400" step="5" required>
+										</label>
+									</div>
+									<label data-intensity hidden>
+										<span></span>
+										<input name="intensity" type="number" step="any" disabled>
+									</label>
+									<button class="link-btn" type="button">Удалить событие</button>
+								</fieldset>
+							</template>
+						</fieldset>
 						<button id="trip-live-run" class="trip__run" type="submit" disabled>Запустить прогон</button>
 					</form>
 				</details>
 				<p id="trip-live-status" role="status"></p>
+				<button id="trip-live-cancel" class="link-btn" type="button" hidden>Остановить прогон</button>
 				<div id="trip-live-result" hidden>
 					<p id="trip-live-id"></p>
 					<progress id="trip-live-bar" aria-label="Завершённые рейсы"></progress>

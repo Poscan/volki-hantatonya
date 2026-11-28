@@ -50,6 +50,7 @@ type replayTrip struct {
 type LiveDemo struct {
 	trips          []replayTrip
 	runID          string
+	reference      *ReferenceLabelRules
 	completedAt    time.Time
 	gpsTransitions []time.Time
 	started        bool
@@ -103,6 +104,7 @@ func (d *LiveDemo) Advance(at time.Time) LiveFrame {
 			update.Status = "completed"
 			update.Injected = trip.labels
 			comparison := CompareTrip(trip.plan.ID, report, received, trip.labels)
+			comparison.Reference = d.reference
 			update.Comparison = &comparison
 			trip.final = update
 			trip.final.Samples = received

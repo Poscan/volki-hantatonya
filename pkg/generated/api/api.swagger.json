@@ -307,7 +307,7 @@
         },
         "status": {
           "type": "string",
-          "title": "moving / at_stop"
+          "title": "moving / at_stop / at_signal"
         },
         "next_stop_id": {
           "type": "string"
@@ -348,6 +348,11 @@
           "type": "integer",
           "format": "int32",
           "title": "Шаг эмуляции: клиенту — за сколько анимировать переход к следующему снимку"
+        },
+        "simulation_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Время эмуляции для положений автобусов и фаз светофоров."
         }
       }
     }

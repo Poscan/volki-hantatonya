@@ -21,6 +21,7 @@ import (
 	"surgut-transit/internal/service/routes"
 	"surgut-transit/internal/service/simulator"
 	"surgut-transit/internal/service/transit"
+	"surgut-transit/pkg/geo"
 	"surgut-transit/pkg/grpc/gateway"
 	"surgut-transit/pkg/grpc/server"
 	"surgut-transit/pkg/logger"
@@ -67,6 +68,19 @@ func Run(ctx context.Context, cfg *Config) error {
 	if err != nil {
 		return err
 	}
+
+	signals := make([]osm.Node, 0, len(data.TrafficSignals))
+	if data.TrafficSignalsLoaded {
+		for _, signal := range data.TrafficSignals {
+			if cfg.OSM.BBox.Contains(geo.Point{Lat: signal.Lat, Lon: signal.Lon}) {
+				signals = append(signals, signal)
+			}
+		}
+	}
+	matcher := routes.NewSignalMatcher(graph, signals)
+	for _, route := range built {
+		matcher.Match(route, false)
+	}
 	if cfg.Routes.AdditionalGeoJSON != "" {
 		additional, err := routes.LoadGeoJSON(cfg.Routes.AdditionalGeoJSON, cfg.Routes.Refs, cfg.Routes.VehiclesPerRoute)
 		if err != nil {
@@ -79,6 +93,7 @@ func Run(ctx context.Context, cfg *Config) error {
 		for _, route := range additional {
 			number := strings.ToUpper(route.Number)
 			if !known[number] {
+				matcher.Match(route, true)
 				built = append(built, route)
 				known[number] = true
 			}
@@ -93,6 +108,7 @@ func Run(ctx context.Context, cfg *Config) error {
 			Str("name", route.Name).
 			Float64("length_km", route.Length()/1000).
 			Int("stops", len(route.Stops)).
+			Int("signal_passes", len(route.Signals)).
 			Int("vehicles", route.Vehicles).
 			Msg("Маршрут построен по улицам")
 	}
@@ -108,7 +124,7 @@ func Run(ctx context.Context, cfg *Config) error {
 		Source:    data.Source,
 		Timestamp: data.Timestamp,
 	}
-	transitSvc := transit.NewService(network, routeRepo, vehicleRepo, sim)
+	transitSvc := transit.NewService(network, routeRepo, sim)
 
 	web, err := fs.Sub(asset.Web, asset.WebDir)
 	if err != nil {
@@ -132,7 +148,7 @@ func Run(ctx context.Context, cfg *Config) error {
 				transitgrpc.NewTransitHandler(transitSvc),
 				transithttp.NewDemo(routeRepo, runs, log, graph),
 				transithttp.NewScenarioDemo(routeRepo, graph),
-				transithttp.NewTrafficSignals(data, cfg.OSM.BBox),
+				transithttp.NewTrafficSignals(data.TrafficSignalsLoaded, signals),
 			).
 				WithMiddlewares(gateway.DisableCORSMiddleware()),
 			gateway.NewSwaggerService(cfg.Env != "prod", asset.OpenAPISpec, asset.OpenAPISpecName),

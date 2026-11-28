@@ -581,7 +581,7 @@ type Vehicle struct {
 	// Азимут движения, градусы от севера
 	Bearing  float64 `protobuf:"fixed64,6,opt,name=bearing,proto3" json:"bearing,omitempty"`
 	SpeedKmh float64 `protobuf:"fixed64,7,opt,name=speed_kmh,json=speedKmh,proto3" json:"speed_kmh,omitempty"`
-	// moving / at_stop
+	// moving / at_stop / at_signal
 	Status       string `protobuf:"bytes,8,opt,name=status,proto3" json:"status,omitempty"`
 	NextStopId   string `protobuf:"bytes,9,opt,name=next_stop_id,json=nextStopId,proto3" json:"next_stop_id,omitempty"`
 	NextStopName string `protobuf:"bytes,10,opt,name=next_stop_name,json=nextStopName,proto3" json:"next_stop_name,omitempty"`
@@ -809,7 +809,9 @@ type VehiclesSnapshot struct {
 	At       *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=at,proto3" json:"at,omitempty"`
 	Vehicles []*Vehicle             `protobuf:"bytes,2,rep,name=vehicles,proto3" json:"vehicles,omitempty"`
 	// Шаг эмуляции: клиенту — за сколько анимировать переход к следующему снимку
-	TickMs        int32 `protobuf:"varint,3,opt,name=tick_ms,json=tickMs,proto3" json:"tick_ms,omitempty"`
+	TickMs int32 `protobuf:"varint,3,opt,name=tick_ms,json=tickMs,proto3" json:"tick_ms,omitempty"`
+	// Время эмуляции для положений автобусов и фаз светофоров.
+	SimulationAt  *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=simulation_at,json=simulationAt,proto3" json:"simulation_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -863,6 +865,13 @@ func (x *VehiclesSnapshot) GetTickMs() int32 {
 		return x.TickMs
 	}
 	return 0
+}
+
+func (x *VehiclesSnapshot) GetSimulationAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.SimulationAt
+	}
+	return nil
 }
 
 var File_v1_transit_service_proto protoreflect.FileDescriptor
@@ -929,11 +938,12 @@ const file_v1_transit_service_proto_rawDesc = "" +
 	"\x13ListVehiclesRequest\x12\x19\n" +
 	"\broute_id\x18\x01 \x01(\tR\arouteId\"2\n" +
 	"\x15StreamVehiclesRequest\x12\x19\n" +
-	"\broute_id\x18\x01 \x01(\tR\arouteId\"\x88\x01\n" +
+	"\broute_id\x18\x01 \x01(\tR\arouteId\"\xc9\x01\n" +
 	"\x10VehiclesSnapshot\x12*\n" +
 	"\x02at\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12/\n" +
 	"\bvehicles\x18\x02 \x03(\v2\x13.transit.v1.VehicleR\bvehicles\x12\x17\n" +
-	"\atick_ms\x18\x03 \x01(\x05R\x06tickMs2\xb5\a\n" +
+	"\atick_ms\x18\x03 \x01(\x05R\x06tickMs\x12?\n" +
+	"\rsimulation_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\fsimulationAt2\xb5\a\n" +
 	"\x0eTransitService\x12\xcf\x01\n" +
 	"\n" +
 	"GetNetwork\x12\x1d.transit.v1.GetNetworkRequest\x1a\x13.transit.v1.Network\"\x8c\x01\x92Ar\n" +
@@ -990,21 +1000,22 @@ var file_v1_transit_service_proto_depIdxs = []int32{
 	0,  // 6: transit.v1.Vehicle.position:type_name -> transit.v1.LatLng
 	13, // 7: transit.v1.VehiclesSnapshot.at:type_name -> google.protobuf.Timestamp
 	9,  // 8: transit.v1.VehiclesSnapshot.vehicles:type_name -> transit.v1.Vehicle
-	2,  // 9: transit.v1.TransitService.GetNetwork:input_type -> transit.v1.GetNetworkRequest
-	6,  // 10: transit.v1.TransitService.ListRoutes:input_type -> transit.v1.ListRoutesRequest
-	8,  // 11: transit.v1.TransitService.GetRoute:input_type -> transit.v1.GetRouteRequest
-	10, // 12: transit.v1.TransitService.ListVehicles:input_type -> transit.v1.ListVehiclesRequest
-	11, // 13: transit.v1.TransitService.StreamVehicles:input_type -> transit.v1.StreamVehiclesRequest
-	3,  // 14: transit.v1.TransitService.GetNetwork:output_type -> transit.v1.Network
-	7,  // 15: transit.v1.TransitService.ListRoutes:output_type -> transit.v1.ListRoutesResponse
-	5,  // 16: transit.v1.TransitService.GetRoute:output_type -> transit.v1.Route
-	12, // 17: transit.v1.TransitService.ListVehicles:output_type -> transit.v1.VehiclesSnapshot
-	12, // 18: transit.v1.TransitService.StreamVehicles:output_type -> transit.v1.VehiclesSnapshot
-	14, // [14:19] is the sub-list for method output_type
-	9,  // [9:14] is the sub-list for method input_type
-	9,  // [9:9] is the sub-list for extension type_name
-	9,  // [9:9] is the sub-list for extension extendee
-	0,  // [0:9] is the sub-list for field type_name
+	13, // 9: transit.v1.VehiclesSnapshot.simulation_at:type_name -> google.protobuf.Timestamp
+	2,  // 10: transit.v1.TransitService.GetNetwork:input_type -> transit.v1.GetNetworkRequest
+	6,  // 11: transit.v1.TransitService.ListRoutes:input_type -> transit.v1.ListRoutesRequest
+	8,  // 12: transit.v1.TransitService.GetRoute:input_type -> transit.v1.GetRouteRequest
+	10, // 13: transit.v1.TransitService.ListVehicles:input_type -> transit.v1.ListVehiclesRequest
+	11, // 14: transit.v1.TransitService.StreamVehicles:input_type -> transit.v1.StreamVehiclesRequest
+	3,  // 15: transit.v1.TransitService.GetNetwork:output_type -> transit.v1.Network
+	7,  // 16: transit.v1.TransitService.ListRoutes:output_type -> transit.v1.ListRoutesResponse
+	5,  // 17: transit.v1.TransitService.GetRoute:output_type -> transit.v1.Route
+	12, // 18: transit.v1.TransitService.ListVehicles:output_type -> transit.v1.VehiclesSnapshot
+	12, // 19: transit.v1.TransitService.StreamVehicles:output_type -> transit.v1.VehiclesSnapshot
+	15, // [15:20] is the sub-list for method output_type
+	10, // [10:15] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_v1_transit_service_proto_init() }

@@ -24,7 +24,10 @@ type FleetResult struct {
 // NewFleetRun assigns one trip per departure, cycling through the given routes
 // in order. Every third bus, starting with the second, receives incidents.
 func NewFleetRun(routes []*model.Route, departures []time.Time) *LiveDemo {
-	run := &LiveDemo{runID: rand.Text(), trips: make([]replayTrip, 0, len(departures))}
+	run := &LiveDemo{
+		runID: rand.Text(), trips: make([]replayTrip, 0, len(departures)),
+		reference: &ReferenceLabelRules{PresetLateShiftSeconds: int(demoDelay / time.Second)},
+	}
 	if len(routes) == 0 {
 		return run
 	}
@@ -59,7 +62,11 @@ func NewScenarioFleetRun(routes []*model.Route, departures []time.Time, graph *r
 	if len(routes) == 0 || len(departures) == 0 || len(events) != len(departures) {
 		return nil, fmt.Errorf("нужны маршруты и список событий для каждого рейса")
 	}
-	run := &LiveDemo{runID: rand.Text(), trips: make([]replayTrip, 0, len(departures))}
+	schedule := scenarioReferenceSchedule()
+	run := &LiveDemo{
+		runID: rand.Text(), trips: make([]replayTrip, 0, len(departures)),
+		reference: &ReferenceLabelRules{Schedule: &schedule},
+	}
 	for i, departure := range departures {
 		route := routes[i%len(routes)]
 		cfg := ScenarioConfig{
