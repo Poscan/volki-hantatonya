@@ -110,7 +110,9 @@ type Data struct {
 	// Stops — автобусные остановки в bbox
 	Stops []Stop
 	// Routes — автобусные маршруты OSM, проходящие через bbox
-	Routes []Route
+	Routes               []Route
+	TrafficSignals       []Node
+	TrafficSignalsLoaded bool
 	// Timestamp — актуальность данных OSM по версии Overpass
 	Timestamp string
 	// Source — откуда загружено: кэш или адрес Overpass
@@ -146,7 +148,7 @@ type response struct {
 }
 
 // Query — запрос Overpass QL: дороги нужных классов в bbox с их узлами,
-// автобусные остановки и автобусные маршруты (relation) с геометрией.
+// светофоры, автобусные остановки и маршруты (relation) с геометрией.
 func Query(cfg Config) string {
 	highways := cfg.Highways
 	if len(highways) == 0 {
@@ -156,21 +158,20 @@ func Query(cfg Config) string {
 	if timeout <= 0 {
 		timeout = 180
 	}
-	b := cfg.BBox
-
-	bbox := fmt.Sprintf("(%f,%f,%f,%f)", b.South, b.West, b.North, b.East)
+	bbox := bboxQuery(cfg.BBox)
 
 	return fmt.Sprintf(`[out:json][timeout:%d];
 (
   way["highway"~"^(%s)$"]["area"!="yes"]["access"!~"^(no|private)$"]%s;
   node["highway"="bus_stop"]%s;
+  node["highway"="traffic_signals"]%s;
   node["public_transport"="platform"]["bus"="yes"]%s;
   node["public_transport"="stop_position"]["bus"="yes"]%s;
 );
 (._;>;);
 out body;
 rel["type"="route"]["route"="bus"]%s;
-out geom%s;`, timeout, strings.Join(highways, "|"), bbox, bbox, bbox, bbox, bbox, bbox)
+out geom%s;`, timeout, strings.Join(highways, "|"), bbox, bbox, bbox, bbox, bbox, bbox, bbox)
 }
 
 // Load читает дорожную сеть из бинарного кэша, а если его нет — один раз
@@ -184,6 +185,7 @@ func Load(ctx context.Context, cfg Config, logger *zerolog.Logger) (*Data, error
 		data, err := ReadCache(cfg.CachePath)
 		switch {
 		case err == nil:
+			loadCachedTrafficSignals(ctx, cfg, data, logger)
 			data.Source = "cache:" + cfg.CachePath
 			logger.Info().
 				Str("code", "osm_cache_loaded").
@@ -308,7 +310,14 @@ func fetch(ctx context.Context, client *http.Client, endpoint, query string, tim
 	// Overpass может ответить позже своего таймаута: даём запас
 	ctx, cancel := context.WithTimeout(ctx, timeout+60*time.Second)
 	defer cancel()
+	body, err := queryOverpass(ctx, client, endpoint, query)
+	if err != nil {
+		return nil, err
+	}
+	return parse(body)
+}
 
+func queryOverpass(ctx context.Context, client *http.Client, endpoint, query string) ([]byte, error) {
 	form := url.Values{"data": {query}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
@@ -331,23 +340,36 @@ func fetch(ctx context.Context, client *http.Client, endpoint, query string, tim
 		return nil, fmt.Errorf("status %d: %s", resp.StatusCode, truncate(string(body), 300))
 	}
 
-	return parse(body)
+	return body, nil
+}
+
+func decodeResponse(raw []byte) (response, error) {
+	var resp response
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return response{}, fmt.Errorf("decode overpass json: %w", err)
+	}
+	if resp.Remark != "" && strings.Contains(strings.ToLower(resp.Remark), "error") {
+		return response{}, fmt.Errorf("overpass: %s", resp.Remark)
+	}
+
+	return resp, nil
 }
 
 func parse(raw []byte) (*Data, error) {
-	var resp response
-	if err := json.Unmarshal(raw, &resp); err != nil {
-		return nil, fmt.Errorf("decode overpass json: %w", err)
+	resp, err := decodeResponse(raw)
+	if err != nil {
+		return nil, err
 	}
-	if resp.Remark != "" && strings.Contains(strings.ToLower(resp.Remark), "error") {
-		return nil, fmt.Errorf("overpass: %s", resp.Remark)
-	}
-
-	data := &Data{Nodes: map[int64]Node{}, Timestamp: resp.OSM3S.TimestampOSMBase}
+	data := &Data{Nodes: map[int64]Node{}, Timestamp: resp.OSM3S.TimestampOSMBase, TrafficSignalsLoaded: true}
 	for _, el := range resp.Elements {
 		switch el.Type {
 		case "node":
-			data.Nodes[el.ID] = Node{ID: el.ID, Lat: el.Lat, Lon: el.Lon}
+
+			node := Node{ID: el.ID, Lat: el.Lat, Lon: el.Lon}
+			data.Nodes[el.ID] = node
+			if el.Tags["highway"] == "traffic_signals" {
+				data.TrafficSignals = append(data.TrafficSignals, node)
+			}
 			if kind := stopKind(el.Tags); kind != 0 {
 				data.Stops = append(data.Stops, Stop{ID: el.ID, Lat: el.Lat, Lon: el.Lon, Name: stopName(el.Tags), Kind: kind})
 			}

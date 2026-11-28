@@ -21,12 +21,14 @@ const (
 // cacheFile — содержимое бинарного кэша. Узлы хранятся срезом: gob пишет его
 // компактнее и читает быстрее, чем map.
 type cacheFile struct {
-	Version   uint32
-	Timestamp string
-	Nodes     []Node
-	Ways      []Way
-	Stops     []Stop
-	Routes    []Route
+	Version              uint32
+	Timestamp            string
+	Nodes                []Node
+	Ways                 []Way
+	Stops                []Stop
+	Routes               []Route
+	TrafficSignals       []Node
+	TrafficSignalsLoaded bool
 }
 
 // WriteCache сохраняет дорожную сеть в бинарный файл (gob + gzip).
@@ -70,7 +72,11 @@ func encodeCache(w io.Writer, data *Data) error {
 		return err
 	}
 
-	file := cacheFile{Version: cacheVersion, Timestamp: data.Timestamp, Ways: data.Ways, Stops: data.Stops, Routes: data.Routes, Nodes: make([]Node, 0, len(data.Nodes))}
+	file := cacheFile{
+		Version: cacheVersion, Timestamp: data.Timestamp, Nodes: make([]Node, 0, len(data.Nodes)),
+		Ways: data.Ways, Stops: data.Stops, Routes: data.Routes,
+		TrafficSignals: data.TrafficSignals, TrafficSignalsLoaded: data.TrafficSignalsLoaded,
+	}
 	for _, n := range data.Nodes {
 		file.Nodes = append(file.Nodes, n)
 	}
@@ -115,7 +121,11 @@ func ReadCache(path string) (*Data, error) {
 		return nil, errors.New("cache has no roads")
 	}
 
-	data := &Data{Nodes: make(map[int64]Node, len(file.Nodes)), Ways: file.Ways, Stops: file.Stops, Routes: file.Routes, Timestamp: file.Timestamp}
+	data := &Data{
+		Nodes: make(map[int64]Node, len(file.Nodes)), Ways: file.Ways, Stops: file.Stops,
+		Routes: file.Routes, Timestamp: file.Timestamp,
+		TrafficSignals: file.TrafficSignals, TrafficSignalsLoaded: file.TrafficSignalsLoaded,
+	}
 	for _, n := range file.Nodes {
 		data.Nodes[n.ID] = n
 	}

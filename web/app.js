@@ -6,6 +6,12 @@
 
 	const API = '/api/v1';
 	const STOPS_MIN_ZOOM = 14;
+	const TRAFFIC_SIGNAL_PHASES = [
+		{ color: 'red', label: 'Красный', seconds: 30 },
+		{ color: 'green', label: 'Зелёный', seconds: 26 },
+		{ color: 'yellow', label: 'Жёлтый', seconds: 4 },
+	];
+	const TRAFFIC_SIGNAL_CYCLE = TRAFFIC_SIGNAL_PHASES.reduce((total, phase) => total + phase.seconds, 0);
 
 	const state = {
 		routes: new Map(), // id -> {route, line, stops: L.LayerGroup, visible, item}
@@ -25,6 +31,8 @@
 	const routeLayer = L.layerGroup().addTo(map);
 	const stopLayer = L.layerGroup().addTo(map);
 	const busLayer = L.layerGroup().addTo(map);
+	const trafficSignalLayer = L.layerGroup().addTo(map);
+	const trafficSignalMarkers = [];
 	const setTripRoutes = attachTripDemo(map, [routeLayer, stopLayer, busLayer]);
 
 	// ---------- UI ----------
@@ -53,7 +61,83 @@
 		updateStopsVisibility();
 	});
 
-	map.on('zoomend', updateStopsVisibility);
+	el('toggle-traffic-signals').addEventListener('change', (e) => {
+		if (e.target.checked) {
+			trafficSignalLayer.addTo(map);
+			updateTrafficSignals();
+		} else {
+			trafficSignalLayer.remove();
+		}
+	});
+
+	map.on('zoomend', () => {
+		updateStopsVisibility();
+		updateTrafficSignalSize();
+	});
+	updateTrafficSignalSize();
+
+	function updateTrafficSignalSize() {
+		map.getContainer().classList.toggle('traffic-signals-compact', map.getZoom() < 14);
+	}
+
+	function trafficSignalPhase(second, offset) {
+		let elapsed = (second + offset) % TRAFFIC_SIGNAL_CYCLE;
+		for (const phase of TRAFFIC_SIGNAL_PHASES) {
+			if (elapsed < phase.seconds) return { ...phase, remaining: phase.seconds - elapsed };
+			elapsed -= phase.seconds;
+		}
+	}
+
+	function updateTrafficSignals() {
+		if (!map.hasLayer(trafficSignalLayer)) return;
+		const second = Math.floor(Date.now() / 1000);
+		for (const { marker, offset } of trafficSignalMarkers) {
+			const icon = marker.getElement();
+			if (!icon) continue;
+			const phase = trafficSignalPhase(second, offset);
+			icon.dataset.phase = phase.color;
+			icon.querySelector('.traffic-signal-timer').textContent = phase.remaining + ' с';
+			if (marker.isTooltipOpen()) marker.getTooltip().update();
+		}
+	}
+
+	function trafficSignalTooltip(phase) {
+		return 'Симуляция: ' + phase.label + ' · до переключения ' + phase.remaining + ' с';
+	}
+
+	function tickTrafficSignals() {
+		updateTrafficSignals();
+		setTimeout(tickTrafficSignals, 1000 - Date.now() % 1000);
+	}
+
+	async function loadTrafficSignals() {
+		const status = el('traffic-signal-status');
+		try {
+			const data = await fetchJSON(API + '/traffic-signals');
+			if (!data.available) {
+				status.textContent = '· нет данных';
+				return;
+			}
+			const icon = L.divIcon({
+				className: 'traffic-signal-marker',
+				html: '<span class="traffic-signal-timer"></span>',
+				iconSize: [10, 10], iconAnchor: [5, 5],
+			});
+			for (const signal of data.signals) {
+				// Stagger the phases by OSM ID so they stay stable across reloads.
+				const offset = (signal.id % TRAFFIC_SIGNAL_CYCLE) * 17 % TRAFFIC_SIGNAL_CYCLE;
+				const marker = L.marker([signal.lat, signal.lon], { icon, keyboard: false })
+					.bindTooltip(() => trafficSignalTooltip(trafficSignalPhase(Math.floor(Date.now() / 1000), offset)), { direction: 'top' })
+					.addTo(trafficSignalLayer);
+				trafficSignalMarkers.push({ marker, offset });
+			}
+			status.textContent = '· ' + data.signals.length;
+			if (trafficSignalMarkers.length) tickTrafficSignals();
+		} catch (err) {
+			console.warn('traffic signals:', err);
+			status.textContent = '· недоступны';
+		}
+	}
 
 	function escapeHTML(s) {
 		return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -327,6 +411,7 @@
 
 	async function main() {
 		requestAnimationFrame(animate);
+		loadTrafficSignals();
 		for (;;) {
 			try {
 				await loadRoutes();

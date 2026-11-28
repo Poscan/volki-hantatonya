@@ -132,6 +132,7 @@ func Run(ctx context.Context, cfg *Config) error {
 				transitgrpc.NewTransitHandler(transitSvc),
 				transithttp.NewDemo(routeRepo, runs, log, graph),
 				transithttp.NewScenarioDemo(routeRepo, graph),
+				transithttp.NewTrafficSignals(data, cfg.OSM.BBox),
 			).
 				WithMiddlewares(gateway.DisableCORSMiddleware()),
 			gateway.NewSwaggerService(cfg.Env != "prod", asset.OpenAPISpec, asset.OpenAPISpecName),

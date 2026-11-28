@@ -175,6 +175,35 @@ h1 { margin: 0; font-size: 17px; }
 
 .toggle { display: flex; gap: 8px; align-items: center; font-size: 13px; cursor: pointer; }
 
+.toggle + .toggle { margin-top: 5px; }
+.toggle__status { color: var(--muted); }
+.traffic-signal-hint { margin: 3px 0 0 26px; color: var(--muted); font-size: 11px; }
+.traffic-signal-marker {
+	border: 1px solid #fff;
+	border-radius: 50%;
+	background: var(--signal-color, #8b9297);
+	box-shadow: 0 0 0 1px #202927, 0 1px 3px #0007;
+}
+.traffic-signal-marker[data-phase="red"] { --signal-color: #f05148; }
+.traffic-signal-marker[data-phase="green"] { --signal-color: #2dc674; }
+.traffic-signal-marker[data-phase="yellow"] { --signal-color: #f5c248; }
+.traffic-signal-timer {
+	position: absolute;
+	top: 50%;
+	left: 12px;
+	transform: translateY(-50%);
+	padding: 1px 4px;
+	border: 1px solid #ffffff50;
+	border-radius: 4px;
+	background: #202927;
+	color: #fff;
+	font: 600 10px/1.25 system-ui, sans-serif;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+	pointer-events: none;
+}
+.traffic-signals-compact .traffic-signal-timer { display: none; }
+
 .panel__footer {
 	margin-top: 16px;
 	padding-top: 10px;
