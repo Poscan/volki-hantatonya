@@ -143,7 +143,9 @@ func checkpointsFor(route *routemodel.Route, arrivals []stopArrival) []tripmodel
 	for _, arrival := range arrivals {
 		stop := route.Stops[arrival.stop]
 		position, _ := route.Line.At(stop.Distance)
-		checkpoints = append(checkpoints, tripmodel.Checkpoint{Name: stop.Name, Position: position, Planned: arrival.at})
+		checkpoints = append(checkpoints, tripmodel.Checkpoint{
+			Name: stop.Name, Position: position, DistanceM: stop.Distance, Planned: arrival.at,
+		})
 	}
 	return checkpoints
 }

@@ -22,9 +22,10 @@ type Sample struct {
 
 // Checkpoint — остановка с плановым временем прибытия.
 type Checkpoint struct {
-	Name     string    `json:"name"`
-	Position geo.Point `json:"position"`
-	Planned  time.Time `json:"planned"`
+	Name      string    `json:"name"`
+	Position  geo.Point `json:"position"`
+	DistanceM float64   `json:"distanceM"`
+	Planned   time.Time `json:"planned"`
 }
 
 // Summary — рейс в списке рейсов симуляции.
