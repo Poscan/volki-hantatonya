@@ -4,6 +4,7 @@ import MapWorkspace from '../components/MapWorkspace.vue';
 import SimulationRouteMap from '../components/SimulationRouteMap.vue';
 import SimulationTripLog from '../components/SimulationTripLog.vue';
 import { trafficClock, trafficColors } from '../shared/road-traffic.js';
+import { activeClosures, closureRequests, detourCost } from '../shared/simulation-detour.js';
 import { elapsedLabel, timelinePoint, tripClock } from '../shared/simulation-timeline.js';
 import './simulations.css';
 
@@ -12,6 +13,10 @@ const map = ref(null);
 const stops = shallowRef([]);
 const selected = shallowRef([]);
 const plan = shallowRef(null);
+const basePlan = shallowRef(null);
+const placingClosure = ref(false);
+const replanning = ref(false);
+const detourError = ref('');
 const number = ref('');
 const departure = ref('08:00');
 const departureDate = ref(new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10));
@@ -33,6 +38,7 @@ const started = ref(false);
 const rate = ref(30);
 const lifetime = new AbortController();
 let request;
+let detourRequest;
 let frame;
 
 const searchTerm = computed(() => query.value.trim().toLocaleLowerCase('ru').replaceAll('ё', 'е'));
@@ -58,6 +64,7 @@ const waitingForSignal = computed(() => plan.value?.signalWaits.some(({ fromSeco
 const signalWaitSeconds = computed(() => plan.value?.signalWaits.reduce((total, wait) =>
 	total + Math.max(0, Math.min(elapsed.value, wait.toSeconds) - wait.fromSeconds), 0) ?? 0);
 const numberFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
+const closures = computed(() => activeClosures(plan.value));
 
 async function loadStops() {
 	catalogError.value = '';
@@ -108,6 +115,22 @@ function invalidatePlan() {
 	routeError.value = '';
 	resetPlayback();
 	plan.value = null;
+	basePlan.value = null;
+}
+
+function routeBody(closureList = []) {
+	return JSON.stringify({
+		number: number.value, stopIds: selected.value.map(({ id }) => id), departureAt: departureAt.value,
+		useTraffic: useTraffic.value, closures: closureRequests(closureList),
+	});
+}
+
+async function fetchPlan(body, signal) {
+	const response = await fetch(api + '/route', {
+		method: 'POST', headers: { 'Content-Type': 'application/json' }, body, signal,
+	});
+	if (!response.ok) throw new Error([422, 503].includes(response.status) ? (await response.text()).trim() : 'Не удалось построить маршрут.');
+	return response.json();
 }
 
 async function buildRoute() {
@@ -117,15 +140,11 @@ async function buildRoute() {
 	request = controller;
 	building.value = true;
 	try {
-		const response = await fetch(api + '/route', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ number: number.value, stopIds: selected.value.map(({ id }) => id), departureAt: departureAt.value, useTraffic: useTraffic.value }),
-			signal: controller.signal,
-		});
-		if (!response.ok) throw new Error([422, 503].includes(response.status) ? (await response.text()).trim() : 'Не удалось построить маршрут.');
-		const data = await response.json();
-		if (!controller.signal.aborted) plan.value = data;
+		const data = await fetchPlan(routeBody(), controller.signal);
+		if (!controller.signal.aborted) {
+			basePlan.value = data;
+			plan.value = data;
+		}
 	} catch (error) {
 		if (!controller.signal.aborted) routeError.value = error.message || 'Не удалось построить маршрут.';
 	} finally {
@@ -134,6 +153,51 @@ async function buildRoute() {
 			building.value = false;
 		}
 	}
+}
+
+async function replanWithClosures(closureList) {
+	detourRequest?.abort();
+	const controller = new AbortController();
+	detourRequest = controller;
+	const wasPlaying = playing.value;
+	pause();
+	replanning.value = true;
+	detourError.value = '';
+	try {
+		const data = await fetchPlan(routeBody(closureList), controller.signal);
+		if (!controller.signal.aborted) plan.value = data;
+	} catch (error) {
+		if (!controller.signal.aborted) detourError.value = error.message || 'Не удалось перестроить маршрут.';
+	} finally {
+		if (detourRequest === controller) {
+			detourRequest = undefined;
+			replanning.value = false;
+			if (wasPlaying && !finished.value) togglePlayback();
+		}
+	}
+}
+
+function closeRoad(position) {
+	placingClosure.value = false;
+	if (!plan.value) return;
+	void replanWithClosures([...plan.value.closures, { position, fromSeconds: elapsed.value }]);
+}
+
+function reopenRoad(index) {
+	if (!plan.value) return;
+	const closure = plan.value.closures[index];
+	const kept = plan.value.closures.filter((_, i) => i !== index);
+	const reopened = elapsed.value > closure.fromSeconds ? [...kept, { ...closure, toSeconds: elapsed.value }] : kept;
+	void replanWithClosures(reopened.sort((a, b) => a.fromSeconds - b.fromSeconds));
+}
+
+function clearClosures() {
+	detourRequest?.abort();
+	detourRequest = undefined;
+	replanning.value = false;
+	placingClosure.value = false;
+	detourError.value = '';
+	plan.value = basePlan.value;
 }
 
 async function changeTraffic(enabled) {
@@ -174,6 +238,7 @@ function resetPlayback() {
 	pause();
 	elapsed.value = 0;
 	started.value = false;
+	clearClosures();
 }
 
 function togglePlayback() {
@@ -182,7 +247,10 @@ function togglePlayback() {
 		return;
 	}
 	if (!plan.value) return;
-	if (finished.value) elapsed.value = 0;
+	if (finished.value) {
+		clearClosures();
+		elapsed.value = 0;
+	}
 	started.value = true;
 	playing.value = true;
 	let previous = performance.now();
@@ -200,6 +268,7 @@ onMounted(loadStops);
 onBeforeUnmount(() => {
 	lifetime.abort();
 	request?.abort();
+	detourRequest?.abort();
 	pause();
 });
 </script>
@@ -207,13 +276,13 @@ onBeforeUnmount(() => {
 <template>
 	<MapWorkspace title="Симуляции" wide>
 		<template #map="{ fitOptions }">
-			<SimulationRouteMap ref="map" :stops="stops" :selected="selected" :plan="plan" :elapsed="elapsed" :departure-at="departureAt"
-				:traffic-layer="useTraffic ? trafficLayer : null" :traffic-clock="trafficTime"
-				:fit-options="fitOptions" @add="addStop" />
+			<SimulationRouteMap ref="map" :stops="stops" :selected="selected" :plan="plan" :base-plan="basePlan" :elapsed="elapsed" :departure-at="departureAt"
+				:placing-closure="placingClosure" :traffic-layer="useTraffic ? trafficLayer : null" :traffic-clock="trafficTime"
+				:fit-options="fitOptions" @add="addStop" @close-road="closeRoad" @reopen-road="reopenRoad" />
 		</template>
 
 		<template v-if="plan" #right>
-			<SimulationTripLog :plan="plan" :visited="visited" @locate="map?.locate($event)" />
+			<SimulationTripLog :plan="plan" :visited="visited" :elapsed="elapsed" @locate="map?.locate($event)" />
 		</template>
 
 		<template v-if="plan && started" #bottom>
@@ -336,6 +405,28 @@ onBeforeUnmount(() => {
 						<option v-for="speed in [1, 10, 30, 60]" :key="speed" :value="speed">×{{ speed }}</option>
 					</select>
 				</label>
+			</div>
+			<div class="simulation-closures">
+				<div class="simulation-closures__actions">
+					<ElButton size="small" native-type="button" :type="placingClosure ? 'danger' : 'default'"
+						:disabled="finished || replanning" @click="placingClosure = !placingClosure">
+						{{ placingClosure ? 'Отменить' : 'Поставить аварию' }}
+					</ElButton>
+					<span v-if="replanning" role="status">Перестраиваем маршрут…</span>
+				</div>
+				<p v-if="placingClosure" role="status">Нажмите на дорогу на карте: участок будет перекрыт с текущего момента.</p>
+				<p v-if="detourError" class="simulation-error" role="alert">{{ detourError }}</p>
+				<ul v-if="closures.length" aria-label="Перекрытия">
+					<li v-for="closure in closures" :key="closure.index">
+						<span>⛔ {{ closure.roadName || 'Дорога без названия' }} · с {{ tripClock(plan.departureAt, closure.fromSeconds) }}</span>
+						<ElButton link type="primary" size="small" native-type="button" :disabled="replanning || finished"
+							@click="reopenRoad(closure.index)">Снять</ElButton>
+					</li>
+				</ul>
+				<p v-if="plan.detours.length || plan.skippedStops.length">
+					Объезды: {{ plan.detours.map(detourCost).join('; ') || 'нет' }}<template v-if="plan.skippedStops.length">
+					· пропущено остановок: {{ plan.skippedStops.length }}</template>
+				</p>
 			</div>
 			<progress :value="elapsed" :max="plan.durationSeconds" aria-label="Время движения автобуса"></progress>
 			<p><time>{{ tripClock(plan.departureAt, elapsed) }}</time><template v-if="finished"> · Рейс завершён</template><template v-else-if="nextStop"> · Далее {{ nextStop.name }}</template></p>

@@ -62,15 +62,21 @@ type itineraryGraph struct {
 	virtual   []itineraryStop
 	entry     map[Step]itineraryLink
 	waypoints []map[int32]int
+	closed    ClosedRoads
 }
 
 // FastestItinerary searches all ordered waypoints as one continuous route.
 // Incoming turn state stays active when a vehicle stops or begins its return.
 func (g *Graph) FastestItinerary(stops [][]RoadWaypoint, maxSpeedMS float64) ([][]RoadPart, []int, error) {
+	return g.FastestItineraryAvoiding(stops, maxSpeedMS, nil)
+}
+
+func (g *Graph) FastestItineraryAvoiding(stops [][]RoadWaypoint, maxSpeedMS float64, closed ClosedRoads) ([][]RoadPart, []int, error) {
 	if len(stops) < 2 || maxSpeedMS <= 0 {
 		return nil, nil, ErrNoPath
 	}
 	graph := g.splitItinerary(stops)
+	graph.closed = closed
 	return graph.search(maxSpeedMS)
 }
 
@@ -240,6 +246,9 @@ func (g itineraryGraph) search(maxSpeedMS float64) ([][]RoadPart, []int, error) 
 		}
 		for _, edge := range g.base.Out[state.node] {
 			step := Step{From: state.node, Edge: edge}
+			if g.closed[step] {
+				continue
+			}
 			turn, allowed := g.base.turns.advance(state.turn, step)
 			if !allowed {
 				continue

@@ -6,3 +6,4 @@
 # кэш дорожной сети OSM, выгружается при первом запуске
 /data/
 .claude/launch.json
+/private

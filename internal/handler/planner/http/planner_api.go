@@ -16,6 +16,7 @@ import (
 	"surgut-transit/internal/helper"
 	plannermodel "surgut-transit/internal/model/planner"
 	"surgut-transit/internal/service/planner"
+	"surgut-transit/pkg/geo"
 )
 
 // PlannerAPIHandler — вкладка «Симуляции»: остановки и рейс по выбранным остановкам.
@@ -46,16 +47,38 @@ func (h *PlannerAPIHandler) stops(w http.ResponseWriter, _ *http.Request, _ map[
 	}{h.planner.Stops(), planner.MaxStops, h.planner.TurnRestrictionsAvailable()})
 }
 
+const maxPlanRequestBytes = 16384
+
+type closureRequest struct {
+	Lat         float64  `json:"lat"`
+	Lon         float64  `json:"lon"`
+	FromSeconds float64  `json:"fromSeconds"`
+	ToSeconds   *float64 `json:"toSeconds"`
+}
+
 type planRequest struct {
-	Number      string   `json:"number"`
-	StopIDs     []string `json:"stopIds"`
-	DepartureAt string   `json:"departureAt"`
-	UseTraffic  bool     `json:"useTraffic"`
+	Number      string           `json:"number"`
+	StopIDs     []string         `json:"stopIds"`
+	DepartureAt string           `json:"departureAt"`
+	UseTraffic  bool             `json:"useTraffic"`
+	Closures    []closureRequest `json:"closures"`
+}
+
+func (r planRequest) closures() []plannermodel.Closure {
+	closures := make([]plannermodel.Closure, 0, len(r.Closures))
+	for _, closure := range r.Closures {
+		closures = append(closures, plannermodel.Closure{
+			Position:    geo.Point{Lat: closure.Lat, Lon: closure.Lon},
+			FromSeconds: closure.FromSeconds,
+			ToSeconds:   closure.ToSeconds,
+		})
+	}
+	return closures
 }
 
 func (h *PlannerAPIHandler) plan(w http.ResponseWriter, r *http.Request, _ map[string]string) {
 	var req planRequest
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxPlanRequestBytes))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&req) != nil || decoder.Decode(new(json.RawMessage)) != io.EOF {
 		http.Error(w, "Некорректные параметры маршрута", http.StatusBadRequest)
@@ -74,7 +97,7 @@ func (h *PlannerAPIHandler) plan(w http.ResponseWriter, r *http.Request, _ map[s
 		departureAt = &parsed
 	}
 
-	plan, err := h.planner.PlanRoundTrip(req.Number, req.StopIDs, departureAt, req.UseTraffic)
+	plan, err := h.planner.PlanRoundTrip(req.Number, req.StopIDs, departureAt, req.UseTraffic, req.closures())
 	if err != nil {
 		// фронт показывает текст ошибки пользователю
 		status := http.StatusUnprocessableEntity
