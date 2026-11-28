@@ -103,7 +103,7 @@ function downloadReport() {
 		<TripAnalyticsCharts :result="result" />
 
 		<h3>План и факт по рейсу</h3>
-		<p class="analytics-note">План симуляции рассчитан по ограничениям скорости и средней стоянке на остановках.</p>
+		<p class="analytics-note">План - прогон того же движения с нормативным водителем: скорость по ограничениям, разгон и торможение, светофоры, средняя стоянка. Приехав раньше плана, автобус ждёт на остановке.</p>
 		<dl class="analytics-metrics">
 			<div><dt>Плановое отправление</dt><dd>{{ date(trip.plannedAt) }}</dd></div>
 			<div><dt>Первая GPS-точка</dt><dd>{{ date(trip.firstObservedAt) }}</dd></div>
