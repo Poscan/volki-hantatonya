@@ -14,6 +14,9 @@ const navigation = [
 	<header class="app-header">
 		<div class="app-header__inner">
 			<RouterLink class="app-brand" :to="{ name: 'map' }">Автобусы Сургута</RouterLink>
+			<a v-if="route.meta.fullMap" class="app-map-credit" href="https://www.openstreetmap.org/copyright">
+				© OpenStreetMap
+			</a>
 			<nav class="app-nav" aria-label="Разделы приложения">
 				<RouterLink v-for="item in navigation" :key="item.name" :to="{ name: item.name }"
 					:class="{ 'is-active': route.name === item.name }"

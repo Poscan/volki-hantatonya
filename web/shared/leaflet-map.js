@@ -8,6 +8,7 @@ const maxZoom = 16;
 export function createCityMap(canvas) {
 	const map = L.map(canvas, {
 		zoomControl: false,
+		attributionControl: false,
 		zoomAnimation: false,
 		minZoom,
 		maxZoom,
@@ -25,7 +26,6 @@ export function createCityMap(canvas) {
 		updateWhenIdle: true,
 		updateWhenZooming: false,
 		keepBuffer: 2,
-		attribution: '&copy; участники <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
 	}).addTo(map);
 	return map;
 }

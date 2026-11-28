@@ -302,6 +302,7 @@ body {
 	gap: 0 24px;
 }
 .app-brand { font-size: 17px; font-weight: 700; color: #fff; text-decoration: none; padding-block: 15px; }
+.app-map-credit { color: inherit; font-size: 12px; white-space: nowrap; }
 .app-nav { display: flex; flex-wrap: wrap; gap: 2px; }
 .app-nav a {
 	display: inline-flex;
