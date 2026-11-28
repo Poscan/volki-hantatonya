@@ -2,11 +2,13 @@
 import L from 'leaflet';
 import MapWorkspace from '../components/MapWorkspace.vue';
 import { createCityMap, observeMapSize } from '../shared/leaflet-map.js';
+import { measuredPath, pointOnPath } from './route-path.js';
 import './live-map.css';
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
 
 const API = '/api/v1';
 const STOPS_MIN_ZOOM = 14;
+const GPS_CATCH_UP_MS = 2000;
 const gpsUnavailableLabel = 'GPS недоступен';
 const trafficSignalLabels = { red: 'Красный', green: 'Зелёный', yellow: 'Жёлтый' };
 
@@ -174,7 +176,7 @@ async function loadRoutes() {
 				.addTo(stops);
 		}
 
-		state.routes.set(route.id, { route, line, stops, visible: true });
+		state.routes.set(route.id, { route, line, stops, path: measuredPath(latlngs), visible: true });
 		routeVisibility[route.id] = true;
 	}
 
@@ -294,15 +296,9 @@ function applySnapshot(snap) {
 			state.buses.set(v.id, bus);
 			busLayer.addLayer(marker);
 		} else {
-			// Do not interpolate across a gap in received positions.
-			const gap = v.gps_unavailable || bus.data.gps_unavailable;
-			if (gap) bus.marker.setLatLng(to);
-			bus.from = gap ? to : bus.marker.getLatLng();
-			bus.fromBearing = gap ? bearing : (bus.current ?? bus.toBearing);
-			bus.to = to;
-			bus.toBearing = bearing;
-			bus.t0 = now;
-			bus.dur = state.tickMs;
+			if (isGPSRestored(bus, v)) startCatchUp(bus, v, to, now);
+			else if (isCatchingUp(bus, now)) continueCatchUp(bus, v, to, now);
+			else moveBus(bus, to, bearing, now);
 			bus.data = v;
 			if (bus.marker.isPopupOpen()) bus.marker.setPopupContent(popupHTML(v));
 		}
@@ -329,6 +325,64 @@ function applySnapshot(snap) {
 	updateStats(snap.vehicles || []);
 }
 
+function moveBus(bus, to, bearing, now) {
+	bus.catchUp = null;
+	bus.from = bus.marker.getLatLng();
+	bus.fromBearing = bus.current ?? bus.toBearing;
+	bus.to = to;
+	bus.toBearing = bearing;
+	bus.t0 = now;
+	bus.dur = state.tickMs;
+}
+
+function isGPSRestored(bus, v) {
+	return bus.data.gps_unavailable && !v.gps_unavailable;
+}
+
+function isCatchingUp(bus, now) {
+	return Boolean(bus.catchUp) && now < bus.t0 + bus.dur;
+}
+
+function startCatchUp(bus, v, to, now) {
+	moveBus(bus, to, v.bearing || 0, now);
+	bus.dur = GPS_CATCH_UP_MS;
+	const path = routePath(v.route_id);
+	if (!path) return;
+	const fromDistance = distanceOnRoute(bus.data, path);
+	const toDistance = distanceOnRoute(v, path);
+	if (toDistance >= fromDistance) bus.catchUp = { path, fromDistance, toDistance };
+}
+
+function continueCatchUp(bus, v, to, now) {
+	const fromDistance = catchUpDistance(bus, now);
+	const remaining = bus.t0 + bus.dur - now;
+	bus.catchUp.fromDistance = fromDistance;
+	bus.catchUp.toDistance = Math.max(fromDistance, distanceOnRoute(v, bus.catchUp.path));
+	bus.to = to;
+	bus.toBearing = v.bearing || 0;
+	bus.t0 = now;
+	bus.dur = Math.max(state.tickMs, remaining);
+}
+
+function routePath(routeId) {
+	const route = state.routes.get(routeId);
+	const path = route && route.path;
+	return path && path.points.length > 1 && path.length > 0 ? path : null;
+}
+
+function distanceOnRoute(v, path) {
+	return ((v.laps || 0) + (v.progress || 0)) * path.length;
+}
+
+function catchUpProgress(bus, now) {
+	return Math.min(1, (now - bus.t0) / bus.dur);
+}
+
+function catchUpDistance(bus, now) {
+	const { fromDistance, toDistance } = bus.catchUp;
+	return fromDistance + (toDistance - fromDistance) * catchUpProgress(bus, now);
+}
+
 function updateStats(vehicles) {
 	const moving = vehicles.filter((v) => !v.gps_unavailable && v.status === 'moving');
 	const unavailable = vehicles.filter((v) => v.gps_unavailable).length;
@@ -344,16 +398,26 @@ function lerpAngle(a, b, t) {
 
 function animate(now) {
 	for (const bus of state.buses.values()) {
-		const t = Math.min(1, (now - bus.t0) / bus.dur);
-		const lat = bus.from.lat + (bus.to.lat - bus.from.lat) * t;
-		const lng = bus.from.lng + (bus.to.lng - bus.from.lng) * t;
-		bus.marker.setLatLng([lat, lng]);
-
-		bus.current = lerpAngle(bus.fromBearing, bus.toBearing, t);
+		if (bus.catchUp) animateAlongRoute(bus, now);
+		else animateStraight(bus, now);
 		const arrow = bus.marker.getElement() && bus.marker.getElement().querySelector('.bus__arrow');
 		if (arrow) arrow.style.transform = `rotate(${bus.current}deg)`;
 	}
 	animationFrame = requestAnimationFrame(animate);
+}
+
+function animateStraight(bus, now) {
+	const t = Math.min(1, (now - bus.t0) / bus.dur);
+	const lat = bus.from.lat + (bus.to.lat - bus.from.lat) * t;
+	const lng = bus.from.lng + (bus.to.lng - bus.from.lng) * t;
+	bus.marker.setLatLng([lat, lng]);
+	bus.current = lerpAngle(bus.fromBearing, bus.toBearing, t);
+}
+
+function animateAlongRoute(bus, now) {
+	const point = pointOnPath(bus.catchUp.path, catchUpDistance(bus, now));
+	bus.marker.setLatLng(point.latlng);
+	bus.current = point.bearing;
 }
 
 function wait(ms) {
