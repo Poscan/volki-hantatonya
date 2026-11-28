@@ -28,8 +28,7 @@ const (
 	// RoutesOSM — реальные автобусные маршруты OSM (relation route=bus)
 	RoutesOSM = "osm"
 	// RoutesSeed — синтетические кольца из встроенного сида
-	RoutesSeed         = "seed"
-	defaultGeoJSONPath = "data/surgut-additional-bus-routes.geojson"
+	RoutesSeed = "seed"
 )
 
 // RoutesConfig — откуда брать маршруты.

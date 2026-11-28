@@ -32,7 +32,7 @@ routes:
   # номера маршрутов; пусто — все найденные в OSM
   refs: []
   vehicles_per_route: 3
-  additional_geojson: "${ROUTES_GEOJSON_PATH:-data/surgut-additional-bus-routes.geojson}"
+  additional_geojson: "${ROUTES_GEOJSON_PATH:-configs/routes/surgut-additional-bus-routes.geojson}"
 
 simulation:
   tick: 1s

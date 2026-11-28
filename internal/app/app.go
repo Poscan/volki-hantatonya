@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io/fs"
 	"strings"
@@ -65,23 +64,19 @@ func Run(ctx context.Context, cfg *Config) error {
 	}
 	if cfg.Routes.AdditionalGeoJSON != "" {
 		additional, err := routes.LoadGeoJSON(cfg.Routes.AdditionalGeoJSON, cfg.Routes.Refs, cfg.Routes.VehiclesPerRoute)
-		switch {
-		case err == nil:
-			known := make(map[string]bool, len(built))
-			for _, route := range built {
-				known[strings.ToUpper(route.Number)] = true
-			}
-			for _, route := range additional {
-				number := strings.ToUpper(route.Number)
-				if !known[number] {
-					built = append(built, route)
-					known[number] = true
-				}
-			}
-		case cfg.Routes.AdditionalGeoJSON == defaultGeoJSONPath && errors.Is(err, fs.ErrNotExist):
-			log.Debug().Str("path", cfg.Routes.AdditionalGeoJSON).Msg("Дополнительные маршруты не загружены")
-		default:
+		if err != nil {
 			return fmt.Errorf("additional routes: %w", err)
+		}
+		known := make(map[string]bool, len(built))
+		for _, route := range built {
+			known[strings.ToUpper(route.Number)] = true
+		}
+		for _, route := range additional {
+			number := strings.ToUpper(route.Number)
+			if !known[number] {
+				built = append(built, route)
+				known[number] = true
+			}
 		}
 	}
 	for _, route := range built {
