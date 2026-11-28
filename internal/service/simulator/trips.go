@@ -24,11 +24,14 @@ type tripState struct {
 func (s *Simulator) Trips() []tripmodel.Summary {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	result := make([]tripmodel.Summary, 0, len(s.buses))
+	result := make([]tripmodel.Summary, 0, len(s.buses)*(completedTripsPerBus+1)+len(s.history))
 	for _, bus := range s.buses {
 		for i := len(bus.trips) - 1; i >= 0; i-- {
 			result = append(result, bus.trips[i].Summary)
 		}
+	}
+	for _, trip := range s.history {
+		result = append(result, trip.Summary)
 	}
 	slices.SortStableFunc(result, func(a, b tripmodel.Summary) int {
 		if order := strings.Compare(a.RouteNumber, b.RouteNumber); order != 0 {
@@ -52,6 +55,11 @@ func (s *Simulator) Trip(id string) (tripmodel.Trip, bool) {
 				}
 				return trip.Trip, true
 			}
+		}
+	}
+	for _, trip := range s.history {
+		if trip.ID == id {
+			return trip, true
 		}
 	}
 	return tripmodel.Trip{}, false
