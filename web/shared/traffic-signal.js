@@ -4,15 +4,16 @@ const compactZoomBelow = 14;
 const phaseNames = { red: 'Красный', yellow: 'Жёлтый', green: 'Зелёный' };
 const lampColors = ['red', 'yellow', 'green'];
 
-export const trafficSignalTooltipOptions = { direction: 'top', offset: [0, -12] };
+export const trafficSignalTooltipOptions = { direction: 'top', offset: [0, -38] };
 
 export function trafficSignalIcon() {
 	const lamps = lampColors.map((color) => `<span class="traffic-signal__lamp traffic-signal__lamp--${color}"></span>`).join('');
 	return L.divIcon({
 		className: 'traffic-signal-marker',
-		html: `<span class="traffic-signal">${lamps}</span><span class="traffic-signal-timer"></span>`,
-		iconSize: [10, 26],
-		iconAnchor: [5, 13],
+		html: `<span class="traffic-signal">${lamps}<span class="traffic-signal-timer"></span></span>`
+			+ '<span class="traffic-signal__pole"></span><span class="traffic-signal__anchor"></span>',
+		iconSize: [13, 44],
+		iconAnchor: [6.5, 41],
 	});
 }
 
