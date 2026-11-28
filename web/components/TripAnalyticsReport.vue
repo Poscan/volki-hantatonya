@@ -6,7 +6,7 @@ import StatusBadge from './StatusBadge.vue';
 import { checkBadge, stopBadge } from '../shared/status-badges.js';
 import { plannedEventChecks } from '../shared/planned-events.js';
 import { tripAnalyticsExport } from '../shared/trip-analytics.js';
-import { durationText, localDateTime, problemLabels, seconds, wholeMeters } from '../shared/format.js';
+import { durationText, kilometers, localDateTime, problemLabels, seconds, wholeMeters } from '../shared/format.js';
 
 const props = defineProps({ result: { type: Object, required: true } });
 const trip = computed(() => props.result.trip);
@@ -20,6 +20,11 @@ const status = computed(() => {
 const date = (at) => at == null ? '—' : localDateTime.format(new Date(at));
 const percentFormat = new Intl.NumberFormat('ru-RU', { style: 'percent', maximumFractionDigits: 2 });
 const percent = (visited, count) => count ? percentFormat.format(visited / count) : '—';
+const metersInKilometer = 1000;
+const routeKilometer = (position) => position ? kilometers.format(position.distanceM / metersInKilometer) : '?';
+const routeSection = (event) => event.leftRoute || event.returnedToRoute
+	? routeKilometer(event.leftRoute) + ' - ' + routeKilometer(event.returnedToRoute)
+	: '-';
 const delta = (value) => (value > 0 ? '+' : '') + seconds.format(value) + ' с';
 
 const checks = computed(() => plannedEventChecks(trip.value));
@@ -160,6 +165,7 @@ function downloadReport() {
 							<th scope="col">Начало</th>
 							<th scope="col">Конец</th>
 							<th scope="col">Улица по плану</th>
+							<th scope="col">Участок, км от начала</th>
 							<th scope="col">Длительность</th>
 							<th scope="col">Макс. отклонение</th>
 							<th scope="col">Период</th>
@@ -170,6 +176,7 @@ function downloadReport() {
 							<td>{{ date(event.startedAt) }}</td>
 							<td>{{ date(event.endedAt) }}</td>
 							<td>{{ event.street || '—' }}</td>
+							<td>{{ routeSection(event) }}</td>
 							<td>{{ seconds.format(event.durationSeconds) }} с</td>
 							<td>{{ wholeMeters.format(event.maxDistanceM) }} м</td>
 							<td>{{ event.inPeriod == null ? 'Время неизвестно' : event.inPeriod ? 'Пересекает период' : 'Вне периода' }}</td>

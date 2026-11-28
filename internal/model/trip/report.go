@@ -36,6 +36,8 @@ type Deviation struct {
 	PlannedStart    *PlannedRoutePosition `json:"plannedStart,omitempty"`
 	PlannedEnd      *PlannedRoutePosition `json:"plannedEnd,omitempty"`
 	PlannedPeak     *PlannedRoutePosition `json:"plannedPeak,omitempty"`
+	LeftRoute       *PlannedRoutePosition `json:"leftRoute,omitempty"`
+	ReturnedToRoute *PlannedRoutePosition `json:"returnedToRoute,omitempty"`
 }
 
 // Gap — пропадание GPS: индексы наблюдений до и после разрыва.

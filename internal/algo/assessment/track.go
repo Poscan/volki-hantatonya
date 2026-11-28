@@ -27,6 +27,10 @@ type Analyzer struct {
 	gaps       []tripmodel.Gap
 	deviations []tripmodel.Deviation
 	active     tripmodel.Deviation
+	progress   routeProgress
+	progressM  []float64
+	distancesM []float64
+	onRoute    *tripmodel.PlannedRoutePosition
 }
 
 func newAnalyzer(path geo.Polyline, streets []string, checkpoints []tripmodel.Checkpoint, rules Rules) *Analyzer {
@@ -35,18 +39,24 @@ func newAnalyzer(path geo.Polyline, streets []string, checkpoints []tripmodel.Ch
 	}
 	return &Analyzer{
 		path: path, streets: streets, checkpoints: checkpoints, rules: rules,
-		active: tripmodel.Deviation{StartIndex: -1},
+		active: tripmodel.Deviation{StartIndex: -1}, progress: routeProgress{path: path},
 	}
 }
 
 // AnalyzeSimulationTrip evaluates observations from the map simulator.
-func AnalyzeSimulationTrip(route *routemodel.Route, checkpoints []tripmodel.Checkpoint, samples []tripmodel.Sample, finished bool, rules Rules) tripmodel.Report {
+func AnalyzeSimulationTrip(route *routemodel.Route, checkpoints []tripmodel.Checkpoint, samples []tripmodel.Sample, finished bool, rules Rules) TripAnalysis {
 	analyzer := newAnalyzer(route.Line, route.SegmentStreet, checkpoints, rules)
 	analyzer.isSignal = signalPositions(route)
 	for _, sample := range samples {
 		analyzer.Add(sample)
 	}
-	return analyzer.Report(finished)
+	report := analyzer.Report(finished)
+	return TripAnalysis{Report: report, DistancesM: analyzer.distancesM}
+}
+
+type TripAnalysis struct {
+	Report     tripmodel.Report
+	DistancesM []float64
 }
 
 // Add buffers one observation as lookahead for the smoother. A finished
@@ -113,64 +123,97 @@ func (a *Analyzer) commit(position geo.Point) {
 	sample.Position = position
 	a.observed = append(a.observed, sample)
 	if len(a.path.Points) == 0 {
+		a.progressM = append(a.progressM, math.NaN())
+		a.distancesM = append(a.distancesM, 0)
 		return
 	}
 
-	var east, north float64
-	if raw.SpeedKMH > 3 && !math.IsNaN(raw.Bearing) && !math.IsInf(raw.Bearing, 0) {
-		east, north = math.Sincos(raw.Bearing * (math.Pi / 180))
+	east, north := courseOf(raw)
+	a.progress.observe(position, sample.At)
+	match := a.progress.match(position, east, north)
+	rawMatch := match
+	if position != raw.Position {
+		rawMatch = a.progress.match(raw.Position, east, north)
 	}
-	distance, segment, fraction := nearestProjection(a.path.Points, position, east, north)
-	if distance <= a.rules.ThresholdM {
-		a.endDeviation()
+	a.distancesM = append(a.distancesM, rawMatch.distance)
+	if match.distance <= a.rules.ThresholdM {
+		a.backOnRoute(match, index)
 		return
 	}
 	// Smoothing cannot spread one odd observation into corroborating observations.
-	if position != raw.Position {
-		rawDistance, _ := nearest(a.path.Points, raw.Position)
-		if rawDistance <= a.rules.ThresholdM {
-			a.endDeviation()
-			return
-		}
+	if position != raw.Position && rawMatch.distance <= a.rules.ThresholdM {
+		a.backOnRoute(rawMatch, index)
+		return
 	}
+	a.progressM = append(a.progressM, math.NaN())
+	a.progress.stray()
 	if a.active.StartIndex >= 0 {
 		previous := a.observed[index-1]
 		gap := sample.At.Sub(previous.At)
 		if gap > MaxSampleGap {
-			a.endDeviation()
+			a.endDeviationWithoutReturn()
 		} else if previous.Position != position {
 			// Fill short gaps at the nominal cadence. Interpolated positions
 			// can break continuity but cannot start or extend an event on their own.
 			for elapsed := tripmodel.SampleInterval; elapsed < gap; elapsed += tripmodel.SampleInterval {
 				point := geo.Lerp(previous.Position, position, float64(elapsed)/float64(gap))
-				distance, _ := nearest(a.path.Points, point)
-				if distance <= a.rules.ThresholdM {
-					a.endDeviation()
+				if a.progress.match(point, 0, 0).distance <= a.rules.ThresholdM {
+					a.endDeviationWithoutReturn()
 					break
 				}
 			}
 		}
 	}
-	planned := &tripmodel.PlannedRoutePosition{Position: a.path.Points[0], SegmentIndex: segment, SampleIndex: index}
-	if segment >= 0 {
-		planned.Position = geo.Lerp(a.path.Points[segment], a.path.Points[segment+1], fraction)
-		planned.DistanceM = a.path.Cum[segment] + fraction*(a.path.Cum[segment+1]-a.path.Cum[segment])
-	}
+	planned := a.plannedPosition(match, index)
 	if a.active.StartIndex < 0 {
 		a.active.StartIndex = index
 		a.active.PlannedStart = planned
+		a.active.LeftRoute = a.onRoute
 	}
 	a.active.EndIndex = index
 	a.active.PlannedEnd = planned
 	a.active.DurationSeconds = int(sample.At.Sub(a.observed[a.active.StartIndex].At).Seconds())
-	if distance > a.active.MaxDistanceM {
-		a.active.MaxDistanceM = distance
+	if match.distance > a.active.MaxDistanceM {
+		a.active.MaxDistanceM = match.distance
 		a.active.PlannedPeak = planned
 		a.active.Street = ""
-		if segment >= 0 && segment < len(a.streets) {
-			a.active.Street = a.streets[segment]
+		if match.segment >= 0 && match.segment < len(a.streets) {
+			a.active.Street = a.streets[match.segment]
 		}
 	}
+}
+
+func courseOf(sample tripmodel.Sample) (east, north float64) {
+	if sample.SpeedKMH > 3 && !math.IsNaN(sample.Bearing) && !math.IsInf(sample.Bearing, 0) {
+		east, north = math.Sincos(sample.Bearing * (math.Pi / 180))
+	}
+	return east, north
+}
+
+func (a *Analyzer) plannedPosition(match routeMatch, index int) *tripmodel.PlannedRoutePosition {
+	planned := &tripmodel.PlannedRoutePosition{Position: a.path.Points[0], SegmentIndex: match.segment, SampleIndex: index}
+	if match.segment >= 0 {
+		segment := match.segment
+		planned.Position = geo.Lerp(a.path.Points[segment], a.path.Points[segment+1], match.fraction)
+		planned.DistanceM = a.path.Cum[segment] + match.fraction*(a.path.Cum[segment+1]-a.path.Cum[segment])
+	}
+	return planned
+}
+
+func (a *Analyzer) backOnRoute(match routeMatch, index int) {
+	a.progress.confirm(match)
+	a.progressM = append(a.progressM, match.progress)
+	planned := a.plannedPosition(match, index)
+	if a.active.StartIndex >= 0 {
+		a.active.ReturnedToRoute = planned
+	}
+	a.endDeviation()
+	a.onRoute = planned
+}
+
+func (a *Analyzer) endDeviationWithoutReturn() {
+	a.endDeviation()
+	a.onRoute = nil
 }
 
 func (a *Analyzer) confirmedDeviation() bool {

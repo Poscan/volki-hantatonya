@@ -15,6 +15,7 @@ const (
 	MaxSampleGap      = 3 * tripmodel.SampleInterval
 	stopRadiusM       = 45
 	stationaryRadiusM = 5
+	stopProgressM     = 75
 )
 
 // Rules controls the final trip verdict. Time limits are whole seconds.
@@ -50,7 +51,7 @@ func (a *Analyzer) buildReport(finished bool) tripmodel.Report {
 	cursor := 0
 	for _, stop := range a.checkpoints {
 		result := tripmodel.StopResult{Checkpoint: stop, Status: "missed"}
-		index, next := firstArrival(a.observed, cursor, stop.Position, a.isSignal)
+		index, next := firstArrival(a.observed, a.progressM, cursor, stop, a.isSignal)
 		if index >= 0 {
 			cursor = next
 			report.Visited++
@@ -82,7 +83,8 @@ func (a *Analyzer) buildReport(finished bool) tripmodel.Report {
 
 // The first low-speed encounter is measured in stop order. The closest
 // observation in that encounter avoids counting a nearby approach as arrival.
-func firstArrival(samples []tripmodel.Sample, from int, stop geo.Point, isSignal func(geo.Point) bool) (index, next int) {
+func firstArrival(samples []tripmodel.Sample, progressM []float64, from int, checkpoint tripmodel.Checkpoint, isSignal func(geo.Point) bool) (index, next int) {
+	stop := checkpoint.Position
 	best, bestDistance := -1, math.Inf(1)
 	for i := from; i < len(samples); i++ {
 		p := samples[i]
@@ -92,7 +94,7 @@ func firstArrival(samples []tripmodel.Sample, from int, stop geo.Point, isSignal
 		}
 		distance := geo.Distance(p.Position, stop)
 		// A stop can share the signal's coordinates.
-		if distance <= stopRadiusM && p.SpeedKMH <= 3 &&
+		if distance <= stopRadiusM && p.SpeedKMH <= 3 && isNearStopProgress(progressM, i, checkpoint) &&
 			(distance <= 0.01 || isSignal == nil || !isSignal(p.Position)) {
 			if distance < bestDistance {
 				best, bestDistance = i, distance
@@ -102,6 +104,13 @@ func firstArrival(samples []tripmodel.Sample, from int, stop geo.Point, isSignal
 		}
 	}
 	return best, len(samples)
+}
+
+func isNearStopProgress(progressM []float64, index int, checkpoint tripmodel.Checkpoint) bool {
+	if index >= len(progressM) {
+		return false
+	}
+	return math.Abs(progressM[index]-checkpoint.DistanceM) <= stopProgressM
 }
 
 // DistanceToRoute measures the raw position against a nonempty planned line.

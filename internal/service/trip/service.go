@@ -8,6 +8,7 @@ import (
 
 	"surgut-transit/internal/algo/assessment"
 	"surgut-transit/internal/error/trip/domain"
+	routemodel "surgut-transit/internal/model/route"
 	tripmodel "surgut-transit/internal/model/trip"
 	"surgut-transit/internal/service"
 )
@@ -59,7 +60,8 @@ func (s *Service) Analytics(id string, thresholdM float64) (*tripmodel.Analytics
 		return nil, domain.NewTripNotFoundError(id)
 	}
 
-	report := assessment.AnalyzeSimulationTrip(trip.Route, trip.Checkpoints, trip.Samples, trip.FinishedAt != nil, s.rulesWith(thresholdM))
+	analysis := assessment.AnalyzeSimulationTrip(trip.Route, trip.Checkpoints, trip.Samples, trip.FinishedAt != nil, s.rulesWith(thresholdM))
+	report := analysis.Report
 	at := func(index int) *time.Time {
 		if index < 0 || index >= len(trip.Samples) {
 			return nil
@@ -91,7 +93,7 @@ func (s *Service) Analytics(id string, thresholdM float64) (*tripmodel.Analytics
 			At:        sample.At,
 			Position:  sample.Position,
 			SpeedKMH:  sample.SpeedKMH,
-			DistanceM: assessment.DistanceToRoute(trip.Route.Line.Points, sample.Position),
+			DistanceM: sampleDistance(analysis.DistancesM, i, trip.Route, sample),
 		}
 		for outage < len(trip.Outages) && !trip.Outages[outage].End.After(sample.At) {
 			point.GapBefore = point.GapBefore || i > 0 && trip.Outages[outage].Start.After(trip.Samples[i-1].At)
@@ -114,4 +116,11 @@ func (s *Service) rulesWith(thresholdM float64) assessment.Rules {
 		rules.ThresholdM = thresholdM
 	}
 	return rules
+}
+
+func sampleDistance(distancesM []float64, index int, route *routemodel.Route, sample tripmodel.Sample) float64 {
+	if index < len(distancesM) {
+		return distancesM[index]
+	}
+	return assessment.DistanceToRoute(route.Line.Points, sample.Position)
 }
