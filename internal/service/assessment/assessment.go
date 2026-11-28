@@ -1,4 +1,4 @@
-// Package assessment compares time-ordered GPS observations with one planned trip.
+// Package assessment compares time-ordered GPS observations with planned trips.
 package assessment
 
 import (
@@ -56,41 +56,75 @@ type Report struct {
 }
 
 func Analyze(path geo.Polyline, streets []string, checkpoints []Checkpoint, samples []Sample, threshold float64) Report {
+	tracker := newDeviationTracker(path, streets, threshold)
+	for _, sample := range samples {
+		tracker.add(sample)
+	}
+	return buildReport(checkpoints, samples, tracker.deviations(), threshold, true)
+}
+
+type deviationTracker struct {
+	path      geo.Polyline
+	streets   []string
+	threshold float64
+	completed []Deviation
+	active    Deviation
+	start     time.Time
+	previous  time.Time
+	nextIndex int
+}
+
+func newDeviationTracker(path geo.Polyline, streets []string, threshold float64) deviationTracker {
+	return deviationTracker{path: path, streets: streets, threshold: threshold, active: Deviation{StartIndex: -1}}
+}
+
+func (t *deviationTracker) finish() {
+	if t.active.StartIndex >= 0 && t.active.DurationSeconds >= int(minDeviation.Seconds()) {
+		t.completed = append(t.completed, t.active)
+	}
+	t.active = Deviation{StartIndex: -1}
+}
+
+func (t *deviationTracker) add(sample Sample) {
+	i := t.nextIndex
+	t.nextIndex++
+	if i > 0 && sample.At.Sub(t.previous) > MaxSampleGap {
+		t.finish()
+	}
+	t.previous = sample.At
+	distance, segment := nearest(t.path.Points, sample.Position)
+	if distance <= t.threshold {
+		t.finish()
+		return
+	}
+	if t.active.StartIndex < 0 {
+		t.active.StartIndex = i
+		t.start = sample.At
+	}
+	t.active.EndIndex = i
+	t.active.DurationSeconds = int(sample.At.Sub(t.start).Seconds())
+	if distance > t.active.MaxDistanceM {
+		t.active.MaxDistanceM = distance
+		if segment < len(t.streets) {
+			t.active.Street = t.streets[segment]
+		}
+	}
+}
+
+func (t *deviationTracker) deviations() []Deviation {
+	result := append([]Deviation{}, t.completed...)
+	if t.active.StartIndex >= 0 && t.active.DurationSeconds >= int(minDeviation.Seconds()) {
+		result = append(result, t.active)
+	}
+	return result
+}
+
+func buildReport(checkpoints []Checkpoint, samples []Sample, deviations []Deviation, threshold float64, finished bool) Report {
 	report := Report{
-		Stops: make([]StopResult, 0, len(checkpoints)), Deviations: []Deviation{},
+		Stops: make([]StopResult, 0, len(checkpoints)), Deviations: deviations,
 		ThresholdM: threshold, EarlySeconds: earlySeconds, LateSeconds: lateSeconds,
 	}
-	active := Deviation{StartIndex: -1}
-	finish := func() {
-		if active.StartIndex >= 0 && active.DurationSeconds >= int(minDeviation.Seconds()) {
-			report.Deviations = append(report.Deviations, active)
-		}
-		active = Deviation{StartIndex: -1}
-	}
-	for i, sample := range samples {
-		if i > 0 && sample.At.Sub(samples[i-1].At) > MaxSampleGap {
-			finish()
-		}
-		distance, segment := nearest(path.Points, sample.Position)
-		if distance <= threshold {
-			finish()
-			continue
-		}
-		if active.StartIndex < 0 {
-			active.StartIndex = i
-		}
-		active.EndIndex = i
-		active.DurationSeconds = int(sample.At.Sub(samples[active.StartIndex].At).Seconds())
-		if distance > active.MaxDistanceM {
-			active.MaxDistanceM = distance
-			if segment < len(streets) {
-				active.Street = streets[segment]
-			}
-		}
-	}
-	finish()
-
-	report.Passed = len(samples) > 0 && len(checkpoints) > 0 && len(report.Deviations) == 0
+	report.Passed = finished && len(samples) > 0 && len(checkpoints) > 0 && len(report.Deviations) == 0
 	cursor := 0
 	for _, stop := range checkpoints {
 		result := StopResult{Checkpoint: stop, Status: "missed"}
@@ -108,6 +142,8 @@ func Analyze(path geo.Polyline, streets []string, checkpoints []Checkpoint, samp
 			default:
 				result.Status = "on_time"
 			}
+		} else if !finished {
+			result.Status = "pending"
 		}
 		if result.Status != "on_time" {
 			report.Passed = false

@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"net/http"
 	"strconv"
@@ -17,6 +18,7 @@ import (
 
 type routes interface {
 	FindByID(string) *model.Route
+	FindAll() []*model.Route
 }
 
 type Demo struct {
@@ -25,14 +27,21 @@ type Demo struct {
 }
 
 func NewDemo(routes routes) *Demo {
-	now := time.Now().In(time.FixedZone("Сургут", 5*60*60))
+	now := time.Now().In(surgut)
 	return &Demo{routes: routes, start: time.Date(now.Year(), now.Month(), now.Day(), 8, 0, 0, 0, now.Location())}
 }
+
+var surgut = time.FixedZone("Сургут", 5*60*60)
+
+var liveStart = time.Date(2026, 1, 1, 8, 0, 0, 0, surgut)
 
 func (d *Demo) Register(*grpc.Server) {}
 
 func (d *Demo) RegisterGateway(_ context.Context, mux *runtime.ServeMux, _ string, _ []grpc.DialOption) error {
-	return mux.HandlePath(http.MethodGet, "/api/v1/demo/trip", d.serve)
+	if err := mux.HandlePath(http.MethodGet, "/api/v1/demo/trip", d.serve); err != nil {
+		return err
+	}
+	return mux.HandlePath(http.MethodGet, "/api/v1/demo/trips/stream", d.stream)
 }
 
 func (d *Demo) serve(w http.ResponseWriter, r *http.Request, _ map[string]string) {
@@ -50,7 +59,7 @@ func (d *Demo) serve(w http.ResponseWriter, r *http.Request, _ map[string]string
 		http.Error(w, "Неизвестный сценарий", http.StatusBadRequest)
 		return
 	}
-	threshold := 65.0
+	threshold := float64(assessment.DemoThresholdM)
 	if value := query.Get("threshold_m"); value != "" {
 		parsed, err := strconv.ParseFloat(value, 64)
 		if err != nil || math.IsNaN(parsed) || parsed < 25 || parsed > 250 {
@@ -61,4 +70,47 @@ func (d *Demo) serve(w http.ResponseWriter, r *http.Request, _ map[string]string
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(assessment.Demo(route, scenario, d.start, threshold))
+}
+
+func (d *Demo) stream(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+	speed := 120
+	if value := r.URL.Query().Get("speed"); value != "" {
+		parsed, err := strconv.Atoi(value)
+		if err != nil || parsed < 1 || parsed > 1000 {
+			http.Error(w, "Ускорение должно быть от 1 до 1000", http.StatusBadRequest)
+			return
+		}
+		speed = parsed
+	}
+	routes := d.routes.FindAll()
+	if len(routes) == 0 {
+		http.Error(w, "Нет маршрутов для симуляции", http.StatusNotFound)
+		return
+	}
+	demo := assessment.NewLiveDemo(routes, liveStart)
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Accel-Buffering", "no")
+	controller := http.NewResponseController(w)
+	const interval = 200 * time.Millisecond
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for at := liveStart; ; at = at.Add(interval * time.Duration(speed)) {
+		frame := demo.Advance(at)
+		data, err := json.Marshal(frame)
+		if err != nil {
+			return
+		}
+		if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
+			return
+		}
+		if err := controller.Flush(); err != nil || frame.Done {
+			return
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }

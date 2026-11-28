@@ -10,8 +10,9 @@ import (
 )
 
 const (
-	Normal    = "normal"
-	Incidents = "incidents"
+	Normal        = "normal"
+	Incidents     = "incidents"
+	deviationKind = "deviation"
 )
 
 type Event struct {
@@ -40,10 +41,16 @@ type checkpoint struct {
 // Demo generates a single circuit with a fixed schedule. Only its GPS samples
 // are passed to Analyze. Injected events are kept as independent reference data.
 func Demo(route *model.Route, scenario string, start time.Time, threshold float64) Trip {
+	checkpoints, samples, labels := generateTrip(route, scenario, start)
 	trip := Trip{
 		ID: route.ID + "-" + scenario, VehicleID: "demo-01", RouteID: route.ID, Scenario: scenario,
-		PlannedAt: start, Path: route.Line.Points, Injected: []Event{},
+		PlannedAt: start, Path: route.Line.Points, Telemetry: samples, Injected: labels,
 	}
+	trip.Report = Analyze(route.Line, route.SegmentStreet, checkpoints, samples, threshold)
+	return trip
+}
+
+func generateTrip(route *model.Route, scenario string, start time.Time) ([]Checkpoint, []Sample, []Event) {
 	var stops []checkpoint
 	for _, stop := range route.Stops {
 		stops = append(stops, checkpoint{stop.Name, stop.Distance})
@@ -56,23 +63,24 @@ func Demo(route *model.Route, scenario string, start time.Time, threshold float6
 		}
 	}
 	var checkpoints []Checkpoint
+	var samples []Sample
 	distance, offset := 0.0, time.Duration(0)
 	for _, stop := range stops {
-		trip.Telemetry = appendLeg(trip.Telemetry, route.Line, distance, stop.distance, start.Add(offset))
-		last := trip.Telemetry[len(trip.Telemetry)-1]
+		samples = appendLeg(samples, route.Line, distance, stop.distance, start.Add(offset))
+		last := samples[len(samples)-1]
 		checkpoints = append(checkpoints, Checkpoint{Name: stop.name, Position: last.Position, Planned: last.At})
 		for i := 1; i <= 3; i++ {
 			last.At = last.At.Add(SampleInterval)
-			trip.Telemetry = append(trip.Telemetry, last)
+			samples = append(samples, last)
 		}
 		distance, offset = stop.distance, last.At.Sub(start)
 	}
-	trip.Telemetry = appendLeg(trip.Telemetry, route.Line, distance, route.Length(), start.Add(offset))
+	samples = appendLeg(samples, route.Line, distance, route.Length(), start.Add(offset))
+	labels := []Event{}
 	if scenario == Incidents {
-		trip.Telemetry, trip.Injected = inject(trip.Telemetry, route.Line)
+		samples, labels = inject(samples, route.Line)
 	}
-	trip.Report = Analyze(route.Line, route.SegmentStreet, checkpoints, trip.Telemetry, threshold)
-	return trip
+	return checkpoints, samples, labels
 }
 
 func appendLeg(samples []Sample, path geo.Polyline, from, to float64, at time.Time) []Sample {
@@ -127,7 +135,7 @@ func inject(samples []Sample, path geo.Polyline) ([]Sample, []Event) {
 			meters := 260 * math.Sin(math.Pi*float64(i-first+1)/float64(end-first+2))
 			samples[i].Position = shift(samples[i].Position, north*meters, east*meters)
 		}
-		events = append(events, event("deviation", first, end))
+		events = append(events, event(deviationKind, first, end))
 	}
 	outlier, gap := last/8, last*83/100
 	samples[outlier].Position = shift(samples[outlier].Position, 340, 340)

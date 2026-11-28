@@ -25,8 +25,32 @@
 				<span class="status__text">Подключение…</span>
 			</div>
 
-			<details id="trip" class="trip">
-				<summary>Проверка рейса</summary>
+			<details id="trip-live" class="trip" name="assessment">
+				<summary>Потоковая проверка рейсов</summary>
+				<form id="trip-live-form">
+					<label>Ускорение симуляции
+						<select id="trip-live-speed">
+							<option value="120">120×</option>
+							<option value="600">600× · быстрый прогон</option>
+						</select>
+					</label>
+					<button id="trip-live-run" class="trip__run" type="submit" disabled>Запустить три рейса</button>
+				</form>
+				<p id="trip-live-status" role="status"></p>
+				<div id="trip-live-result" hidden>
+					<p id="trip-live-progress"></p>
+					<label>Рейс <select id="trip-live-selection"></select></label>
+					<div class="trip__legend">
+						<span><i class="trip__plan"></i>План</span>
+						<span><i class="trip__actual"></i>GPS-трек</span>
+						<span><i class="trip__deviation"></i>Сход</span>
+					</div>
+					<div id="trip-live-report"></div>
+				</div>
+			</details>
+
+			<details id="trip" class="trip" name="assessment">
+				<summary>Проверка одного рейса</summary>
 				<form id="trip-form">
 					<label>Маршрут <select id="trip-route" required></select></label>
 					<label>Сценарий
