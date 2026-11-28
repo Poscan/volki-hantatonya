@@ -5,6 +5,10 @@ import { createCityMap, observeMapSize } from '../shared/leaflet-map.js';
 import { createRoadTrafficOverlay } from '../shared/road-traffic.js';
 import { activeClosures, pathBetween } from '../shared/simulation-detour.js';
 import { timelinePoint } from '../shared/simulation-timeline.js';
+import {
+	phaseCycle, showTrafficSignalPhase, trafficSignalIcon, trafficSignalPhase, trafficSignalTooltip,
+	trafficSignalTooltipOptions, updateTrafficSignalSize,
+} from '../shared/traffic-signal.js';
 
 const props = defineProps({
 	stops: { type: Array, required: true },
@@ -23,7 +27,6 @@ const canvas = ref(null);
 let map, stopLayer, routeLayer, selectionLayer, closureLayer, bus, disconnect, trafficOverlay;
 const signalRequest = new AbortController();
 const signalMarkers = [];
-const phaseNames = { red: 'Красный', yellow: 'Жёлтый', green: 'Зелёный' };
 let phases = [], cycle = 0, lastSignalSecond;
 const coordinates = ({ lat, lon }) => [lat, lon];
 
@@ -101,16 +104,13 @@ async function loadSignals() {
 		const data = await response.json();
 		if (!map || !data.available || !data.phases?.length) return;
 		phases = data.phases;
-		cycle = phases.reduce((total, phase) => total + phase.seconds, 0);
+		cycle = phaseCycle(phases);
 		const pane = map.createPane('simulationSignals');
 		pane.style.zIndex = '570';
-		const icon = L.divIcon({
-			className: 'traffic-signal-marker', html: '<span class="traffic-signal-timer"></span>',
-			iconSize: [10, 10], iconAnchor: [5, 5],
-		});
+		const icon = trafficSignalIcon();
 		for (const signal of data.signals) {
 			const marker = L.marker(coordinates(signal), { pane: 'simulationSignals', icon, keyboard: false })
-				.bindTooltip('', { direction: 'top' }).addTo(map);
+				.bindTooltip('', trafficSignalTooltipOptions).addTo(map);
 			signalMarkers.push({ marker, offset: signal.offset });
 		}
 		updateSignals(true);
@@ -127,18 +127,9 @@ function updateSignals(force = false) {
 	const bounds = map.getBounds();
 	for (const { marker, offset } of signalMarkers) {
 		if (!bounds.contains(marker.getLatLng())) continue;
-		let phaseSecond = ((second + offset) % cycle + cycle) % cycle;
-		const phase = phases.find(({ seconds }) => {
-			if (phaseSecond < seconds) return true;
-			phaseSecond -= seconds;
-			return false;
-		});
-		const element = marker.getElement();
-		if (!phase || !element) continue;
-		const remaining = phase.seconds - phaseSecond;
-		element.dataset.phase = phase.color;
-		element.firstElementChild.textContent = remaining + ' с';
-		marker.setTooltipContent('Симуляция · ' + phaseNames[phase.color] + ' · ' + remaining + ' с');
+		const phase = trafficSignalPhase(phases, cycle, second, offset);
+		showTrafficSignalPhase(marker, phase);
+		marker.setTooltipContent(trafficSignalTooltip(phase));
 	}
 }
 
@@ -222,10 +213,10 @@ onMounted(() => {
 	drawRoute();
 	drawClosures();
 	map.on('zoomend moveend', () => {
-		canvas.value?.classList.toggle('traffic-signals-compact', map.getZoom() < 14);
+		if (canvas.value) updateTrafficSignalSize(canvas.value, map.getZoom());
 		updateSignals(true);
 	});
-	canvas.value.classList.toggle('traffic-signals-compact', map.getZoom() < 14);
+	updateTrafficSignalSize(canvas.value, map.getZoom());
 	void loadSignals();
 	drawTraffic();
 });

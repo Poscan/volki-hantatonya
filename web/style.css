@@ -117,15 +117,30 @@ html, body {
 .toggle + .toggle { margin-top: 5px; }
 .toggle__status { color: var(--muted); }
 .traffic-signal-hint { margin: 3px 0 0 26px; color: var(--muted); font-size: 11px; }
-.traffic-signal-marker {
+.traffic-signal {
+	display: flex;
+	flex-direction: column;
+	justify-content: space-between;
+	box-sizing: border-box;
+	width: 10px;
+	height: 26px;
+	padding: 2px;
 	border: 1px solid #fff;
-	border-radius: 50%;
-	background: var(--signal-color, #8b9297);
-	box-shadow: 0 0 0 1px #202927, 0 1px 3px #0007;
+	border-radius: 3px;
+	background: #202927;
+	box-shadow: 0 1px 3px #0007;
+	transform-origin: center;
 }
-.traffic-signal-marker[data-phase="red"] { --signal-color: #f05148; }
-.traffic-signal-marker[data-phase="green"] { --signal-color: #2dc674; }
-.traffic-signal-marker[data-phase="yellow"] { --signal-color: #f5c248; }
+.traffic-signal__lamp {
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: #4a5250;
+}
+.traffic-signal-marker[data-phase="red"] .traffic-signal__lamp--red { background: #f05148; box-shadow: 0 0 4px #f05148; }
+.traffic-signal-marker[data-phase="yellow"] .traffic-signal__lamp--yellow { background: #f5c248; box-shadow: 0 0 4px #f5c248; }
+.traffic-signal-marker[data-phase="green"] .traffic-signal__lamp--green { background: #2dc674; box-shadow: 0 0 4px #2dc674; }
+.traffic-signals-compact .traffic-signal { transform: scale(.6); }
 .traffic-signal-timer {
 	position: absolute;
 	top: 50%;

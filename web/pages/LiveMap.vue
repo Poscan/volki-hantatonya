@@ -3,6 +3,10 @@ import L from 'leaflet';
 import MapWorkspace from '../components/MapWorkspace.vue';
 import { createCityMap, observeMapSize } from '../shared/leaflet-map.js';
 import { measuredPath, pointOnPath } from './route-path.js';
+import {
+	phaseCycle, showTrafficSignalPhase, trafficSignalIcon, trafficSignalPhase, trafficSignalTooltip,
+	trafficSignalTooltipOptions, updateTrafficSignalSize,
+} from '../shared/traffic-signal.js';
 import './live-map.css';
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
 
@@ -10,7 +14,6 @@ const API = '/api/v1';
 const STOPS_MIN_ZOOM = 14;
 const GPS_CATCH_UP_MS = 2000;
 const gpsUnavailableLabel = 'GPS недоступен';
-const trafficSignalLabels = { red: 'Красный', green: 'Зелёный', yellow: 'Жёлтый' };
 
 const mapContainer = ref(null);
 const workspace = ref(null);
@@ -60,9 +63,9 @@ onMounted(() => {
 
 	map.on('zoomend', () => {
 		updateStopsVisibility();
-		updateTrafficSignalSize();
+		updateTrafficSignalSize(map.getContainer(), map.getZoom());
 	});
-	updateTrafficSignalSize();
+	updateTrafficSignalSize(map.getContainer(), map.getZoom());
 	animationFrame = requestAnimationFrame(animate);
 	loadTrafficSignals();
 	connect();
@@ -84,36 +87,17 @@ function resetRouteFocus() {
 	fitRoutes([...state.routes.values()].filter((route) => route.visible));
 }
 
-function updateTrafficSignalSize() {
-	map.getContainer().classList.toggle('traffic-signals-compact', map.getZoom() < 14);
-}
-
-function trafficSignalPhase(offset) {
-	const second = simulationSecond;
-	if (second === null || !trafficSignalCycle) return null;
-	let elapsed = ((second + offset) % trafficSignalCycle + trafficSignalCycle) % trafficSignalCycle;
-	for (const phase of trafficSignalPhases) {
-		if (elapsed < phase.seconds) return { ...phase, remaining: phase.seconds - elapsed };
-		elapsed -= phase.seconds;
-	}
+function currentSignalPhase(offset) {
+	if (simulationSecond === null) return null;
+	return trafficSignalPhase(trafficSignalPhases, trafficSignalCycle, simulationSecond, offset);
 }
 
 function updateTrafficSignals() {
 	if (!map.hasLayer(trafficSignalLayer)) return;
 	for (const { marker, offset } of trafficSignalMarkers) {
-		const icon = marker.getElement();
-		if (!icon) continue;
-		const phase = trafficSignalPhase(offset);
-		if (!phase) continue;
-		icon.dataset.phase = phase.color;
-		icon.querySelector('.traffic-signal-timer').textContent = phase.remaining + ' с';
+		showTrafficSignalPhase(marker, currentSignalPhase(offset));
 		if (marker.isTooltipOpen()) marker.getTooltip().update();
 	}
-}
-
-function trafficSignalTooltip(phase) {
-	return phase ? 'Симуляция: ' + trafficSignalLabels[phase.color] + ' · до переключения ' + phase.remaining + ' с' :
-		'Симуляция фаз';
 }
 
 async function loadTrafficSignals() {
@@ -125,16 +109,12 @@ async function loadTrafficSignals() {
 			return;
 		}
 		trafficSignalPhases = data.phases;
-		trafficSignalCycle = trafficSignalPhases.reduce((total, phase) => total + phase.seconds, 0);
-		const icon = L.divIcon({
-			className: 'traffic-signal-marker',
-			html: '<span class="traffic-signal-timer"></span>',
-			iconSize: [10, 10], iconAnchor: [5, 5],
-		});
+		trafficSignalCycle = phaseCycle(trafficSignalPhases);
+		const icon = trafficSignalIcon();
 		for (const signal of data.signals) {
 			const { offset } = signal;
 			const marker = L.marker([signal.lat, signal.lon], { icon, keyboard: false })
-				.bindTooltip(() => trafficSignalTooltip(trafficSignalPhase(offset)), { direction: 'top' })
+				.bindTooltip(() => trafficSignalTooltip(currentSignalPhase(offset)), trafficSignalTooltipOptions)
 				.addTo(trafficSignalLayer);
 			trafficSignalMarkers.push({ marker, offset });
 		}
