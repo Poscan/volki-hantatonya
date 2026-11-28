@@ -15,8 +15,8 @@ import (
 )
 
 const (
-	maxHistoryTrip = 4 * time.Hour
-	day            = 24 * time.Hour
+	maxTripDuration = 4 * time.Hour
+	day             = 24 * time.Hour
 )
 
 var (

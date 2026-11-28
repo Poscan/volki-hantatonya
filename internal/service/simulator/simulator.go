@@ -268,7 +268,7 @@ func (s *Simulator) advance(b *bus, dt float64, at time.Time) {
 		move = toStop
 		b.state.Status = vehiclemodel.VehicleAtStop
 		dwell := s.cfg.DwellMin + time.Duration(s.rnd.Int64N(int64(s.cfg.DwellMax-s.cfg.DwellMin)+1))
-		b.dwellUntil = at.Add(dwell)
+		b.dwellUntil = b.scheduledDeparture(at.Add(dwell), s.meanDwell())
 		v = 0
 	}
 
