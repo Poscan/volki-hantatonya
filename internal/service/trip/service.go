@@ -3,6 +3,7 @@
 package trip
 
 import (
+	"fmt"
 	"time"
 
 	"surgut-transit/internal/algo/assessment"
@@ -11,12 +12,39 @@ import (
 	"surgut-transit/internal/service"
 )
 
-type Service struct {
-	sim service.Simulator
+const (
+	MinThresholdM = 10
+	MaxThresholdM = 1000
+)
+
+type Config struct {
+	ThresholdM float64 `yaml:"threshold_m"`
 }
 
-func NewService(sim service.Simulator) *Service {
-	return &Service{sim: sim}
+func DefaultConfig() Config {
+	return Config{ThresholdM: assessment.DemoThresholdM}
+}
+
+func (c Config) Validate() error {
+	if !IsValidThreshold(c.ThresholdM) {
+		return fmt.Errorf("analytics.threshold_m must be from %d to %d, got %v", MinThresholdM, MaxThresholdM, c.ThresholdM)
+	}
+	return nil
+}
+
+func IsValidThreshold(thresholdM float64) bool {
+	return thresholdM >= MinThresholdM && thresholdM <= MaxThresholdM
+}
+
+type Service struct {
+	sim   service.Simulator
+	rules assessment.Rules
+}
+
+func NewService(sim service.Simulator, cfg Config) *Service {
+	rules := assessment.DefaultRules()
+	rules.ThresholdM = cfg.ThresholdM
+	return &Service{sim: sim, rules: rules}
 }
 
 // List — записанные рейсы.
@@ -25,13 +53,13 @@ func (s *Service) List() []tripmodel.Summary {
 }
 
 // Analytics — отчёт по рейсу id.
-func (s *Service) Analytics(id string) (*tripmodel.Analytics, error) {
+func (s *Service) Analytics(id string, thresholdM float64) (*tripmodel.Analytics, error) {
 	trip, ok := s.sim.Trip(id)
 	if !ok {
 		return nil, domain.NewTripNotFoundError(id)
 	}
 
-	report := assessment.AnalyzeSimulationTrip(trip.Route, trip.Checkpoints, trip.Samples, trip.FinishedAt != nil)
+	report := assessment.AnalyzeSimulationTrip(trip.Route, trip.Checkpoints, trip.Samples, trip.FinishedAt != nil, s.rulesWith(thresholdM))
 	at := func(index int) *time.Time {
 		if index < 0 || index >= len(trip.Samples) {
 			return nil
@@ -76,4 +104,12 @@ func (s *Service) Analytics(id string) (*tripmodel.Analytics, error) {
 	}
 
 	return detail, nil
+}
+
+func (s *Service) rulesWith(thresholdM float64) assessment.Rules {
+	rules := s.rules
+	if thresholdM > 0 {
+		rules.ThresholdM = thresholdM
+	}
+	return rules
 }

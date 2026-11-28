@@ -40,8 +40,8 @@ func newAnalyzer(path geo.Polyline, streets []string, checkpoints []tripmodel.Ch
 }
 
 // AnalyzeSimulationTrip evaluates observations from the map simulator.
-func AnalyzeSimulationTrip(route *routemodel.Route, checkpoints []tripmodel.Checkpoint, samples []tripmodel.Sample, finished bool) tripmodel.Report {
-	analyzer := newAnalyzer(route.Line, route.SegmentStreet, checkpoints, DefaultRules())
+func AnalyzeSimulationTrip(route *routemodel.Route, checkpoints []tripmodel.Checkpoint, samples []tripmodel.Sample, finished bool, rules Rules) tripmodel.Report {
+	analyzer := newAnalyzer(route.Line, route.SegmentStreet, checkpoints, rules)
 	analyzer.isSignal = signalPositions(route)
 	for _, sample := range samples {
 		analyzer.Add(sample)

@@ -10,6 +10,7 @@ import (
 	"surgut-transit/internal/service/simulator"
 	tilesvc "surgut-transit/internal/service/tile"
 	"surgut-transit/internal/service/traffic"
+	tripsvc "surgut-transit/internal/service/trip"
 	"surgut-transit/pkg/config"
 	"surgut-transit/pkg/geo"
 	"surgut-transit/pkg/grpc/server"
@@ -26,6 +27,7 @@ type Config struct {
 	Simulation simulator.Config `yaml:"simulation"`
 	Traffic    traffic.Config   `yaml:"traffic"`
 	EGTS       egts.Config      `yaml:"egts"`
+	Analytics  tripsvc.Config   `yaml:"analytics"`
 	Logger     logger.Config    `yaml:"logger"`
 	// Tiles — кэш тайлов карты на диске сервера
 	Tiles tilesvc.Config `yaml:"tiles"`
@@ -50,6 +52,7 @@ func LoadConfig(path string) (*Config, error) {
 		Routes:     routesvc.Config{Source: routesvc.SourceOSM, VehiclesPerRoute: 3, AllowedHighways: routesvc.MainHighways()},
 		Simulation: simulator.Config{Tick: time.Second, SpeedFactor: 1},
 		EGTS:       egts.DefaultConfig(),
+		Analytics:  tripsvc.DefaultConfig(),
 		Traffic:    traffic.Config{Influence: 1},
 		Logger:     logger.Config{Level: "info", Format: "json"},
 		Tiles:      tilesvc.DefaultConfig(),
@@ -77,6 +80,9 @@ func LoadConfig(path string) (*Config, error) {
 		return nil, err
 	}
 	if err := cfg.EGTS.Validate(); err != nil {
+		return nil, err
+	}
+	if err := cfg.Analytics.Validate(); err != nil {
 		return nil, err
 	}
 	if err := cfg.Tiles.Validate(); err != nil {

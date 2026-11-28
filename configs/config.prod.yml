@@ -45,6 +45,9 @@ simulation:
   random_gps_gaps: ${SIM_RANDOM_GPS_GAPS:-true}
   history_days: ${SIM_HISTORY_DAYS:-3}
 
+analytics:
+  threshold_m: ${ANALYTICS_THRESHOLD_M:-100}
+
 traffic:
   enabled: ${SIM_TRAFFIC_ENABLED:-true}
   influence: ${SIM_TRAFFIC_INFLUENCE:-1}
