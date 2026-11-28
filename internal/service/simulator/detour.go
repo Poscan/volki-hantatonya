@@ -17,6 +17,8 @@ const (
 	detourFarDistanceM  = 150
 	detourMinFarLengthM = 200
 	detoursPerRoute     = 3
+	detourEdgeM         = 150
+	detourTouchM        = 120
 )
 
 type detourRoute struct {
@@ -128,7 +130,8 @@ func (roads busRoads) detour(route *routemodel.Route, section detourSection) (de
 		steps = append(steps, part.Step)
 	}
 	detour := detourAlong(route, section, roads.graph, steps)
-	return detour, isVisibleDetour(route, detour, section.from, len(steps))
+	return detour, isVisibleDetour(route, detour, section.from, len(steps)) &&
+		!touchesOtherRouteParts(route, detour, section, len(steps))
 }
 
 func (roads busRoads) widened(route *routemodel.Route, section detourSection) (detourSection, bool) {
@@ -182,7 +185,7 @@ func (roads busRoads) routeNode(route *routemodel.Route, point int) (int32, bool
 }
 
 func (roads busRoads) closedSection(route *routemodel.Route, section detourSection) (roadnet.ClosedRoads, bool) {
-	closed := roadnet.ClosedRoads{}
+	closed := roads.againstRoute(route)
 	for segment := section.from; segment < section.to; segment++ {
 		step, ok := roads.step(route.SegmentRoads[segment])
 		if !ok {
@@ -198,6 +201,24 @@ func (roads busRoads) closedSection(route *routemodel.Route, section detourSecti
 		closed.Add(roads.graph.BothDirections(step)[1:])
 	}
 	return closed, true
+}
+
+func (roads busRoads) againstRoute(route *routemodel.Route) roadnet.ClosedRoads {
+	along := make(map[roadnet.Step]bool, len(route.SegmentRoads))
+	for _, road := range route.SegmentRoads {
+		if step, ok := roads.step(road); ok {
+			along[step] = true
+		}
+	}
+	against := roadnet.ClosedRoads{}
+	for step := range along {
+		for _, reverse := range roads.graph.BothDirections(step)[1:] {
+			if !along[reverse] {
+				against[reverse] = true
+			}
+		}
+	}
+	return against
 }
 
 func (roads busRoads) step(road roadmodel.RoadEdge) (roadnet.Step, bool) {
@@ -332,4 +353,22 @@ func isVisibleDetour(route *routemodel.Route, detour detourRoute, first, segment
 		}
 	}
 	return farLength >= detourMinFarLengthM
+}
+
+func touchesOtherRouteParts(route *routemodel.Route, detour detourRoute, section detourSection, segments int) bool {
+	before := route.Line.Points[:section.from+1]
+	after := route.Line.Points[section.to:]
+	cum := detour.route.Line.Cum
+	start := cum[section.from]
+	end := cum[section.from+segments]
+	for i := section.from + 1; i < section.from+segments; i++ {
+		if cum[i]-start < detourEdgeM || end-cum[i] < detourEdgeM {
+			continue
+		}
+		point := detour.route.Line.Points[i]
+		if assessment.DistanceToRoute(before, point) < detourTouchM || assessment.DistanceToRoute(after, point) < detourTouchM {
+			return true
+		}
+	}
+	return false
 }
