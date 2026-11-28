@@ -136,6 +136,7 @@ func generateScenario(route *model.Route, graph *roadnet.Graph, cfg ScenarioConf
 	before, after := make(map[int][]Sample), make(map[int][]Sample)
 	bypassed := make([]bool, len(samples))
 	var detours []signalDetour
+	roadPaths := make(map[int][]geo.Point)
 	var offset time.Duration
 	cursor := 0
 	for _, e := range events {
@@ -187,6 +188,7 @@ func generateScenario(route *model.Route, graph *roadnet.Graph, cfg ScenarioConf
 			if err != nil {
 				return generatedScenario{}, fmt.Errorf("%s на %s: %w", e.Kind, e.At, err)
 			}
+			roadPaths[e.first] = detour.line.Points
 			if options.TrafficSignals {
 				var passes []model.SignalPass
 				if options.SignalMatcher != nil {
@@ -236,6 +238,7 @@ func generateScenario(route *model.Route, graph *roadnet.Graph, cfg ScenarioConf
 		}
 		label(e.Kind, from, to)
 		if e.Kind == EventDeviation {
+			result.RoadDetours = append(result.RoadDetours, RoadDetour{From: from, To: to, Path: roadPaths[e.first]})
 			label(EventReturn, to, to)
 		}
 	}

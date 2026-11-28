@@ -75,6 +75,14 @@ func TestDemoDetourUsesDirectedRoadsAndReturnsToRoute(t *testing.T) {
 	if detour.From.IsZero() || !rejoin.From.Equal(detour.To) || len(trip.Report.Deviations) != 1 {
 		t.Fatalf("want one detour and return, labels=%+v detected=%+v", trip.Injected, trip.Report.Deviations)
 	}
+	if len(trip.RoadDetours) != 1 {
+		t.Fatalf("expected a saved road geometry, got %+v", trip.RoadDetours)
+	}
+	geometry := trip.RoadDetours[0]
+	if !geometry.From.Equal(detour.From) || !geometry.To.Equal(rejoin.From) || len(geometry.Path) < 4 ||
+		geometry.Path[0] != geometry.Path[len(geometry.Path)-1] {
+		t.Fatalf("unexpected geometry for the road loop: %+v", geometry)
+	}
 	var offRoute bool
 	for _, sample := range trip.Telemetry {
 		if sample.At.Before(detour.From) || sample.At.After(detour.To) {

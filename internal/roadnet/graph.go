@@ -77,7 +77,7 @@ func Build(data *osm.Data, bbox geo.BBox) (*Graph, error) {
 
 	for _, way := range data.Ways {
 		class, ok := classes[way.Tags["highway"]]
-		if !ok {
+		if !ok || way.Tags["area"] == "yes" || !allowsBus(way.Tags) {
 			continue
 		}
 		forward, backward := directions(way.Tags)
@@ -123,6 +123,19 @@ func Build(data *osm.Data, bbox geo.BBox) (*Graph, error) {
 	}
 
 	return g, nil
+}
+
+// Consult the most specific OSM access tag first.
+func allowsBus(tags map[string]string) bool {
+	for _, key := range []string{"bus", "psv", "motor_vehicle", "vehicle", "access"} {
+		switch tags[key] {
+		case "yes", "designated", "permissive", "destination":
+			return true
+		case "no", "private", "customers", "delivery", "agricultural", "forestry":
+			return false
+		}
+	}
+	return true
 }
 
 // directions — в какую сторону по линии можно ехать.

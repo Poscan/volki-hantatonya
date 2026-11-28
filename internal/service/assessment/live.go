@@ -16,6 +16,7 @@ type TripPlan struct {
 	PlannedAt   time.Time    `json:"plannedAt"`
 	Path        []geo.Point  `json:"path"`
 	Checkpoints []Checkpoint `json:"checkpoints"`
+	RoadDetours []RoadDetour `json:"roadDetours,omitempty"`
 }
 
 type TripUpdate struct {

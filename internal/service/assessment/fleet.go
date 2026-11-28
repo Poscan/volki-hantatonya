@@ -38,7 +38,7 @@ func NewFleetRun(routes []*model.Route, departures []time.Time, graph *roadnet.G
 		if i%3 == 1 {
 			scenario = Incidents
 		}
-		checkpoints, samples, labels := generateTrip(route, scenario, departure, DemoThresholdM, graph)
+		checkpoints, samples, labels, roadDetours := generateTrip(route, scenario, departure, DemoThresholdM, graph)
 		plan := TripPlan{
 			ID:          run.tripID(i),
 			VehicleID:   run.vehicleID(i),
@@ -48,6 +48,7 @@ func NewFleetRun(routes []*model.Route, departures []time.Time, graph *roadnet.G
 			PlannedAt:   departure,
 			Path:        route.Line.Points,
 			Checkpoints: checkpoints,
+			RoadDetours: roadDetours,
 		}
 		run.addTrip(route, plan, samples, labels, DefaultRules(), nil)
 	}

@@ -145,7 +145,7 @@ func TestPresetIncidentsOnImportedRoutesWithoutGraph(t *testing.T) {
 	start := time.Date(2026, 1, 1, 8, 0, 0, 0, time.UTC)
 	for _, route := range catalog {
 		t.Run(route.Number, func(t *testing.T) {
-			checkpoints, samples, labels := generateTrip(route, Incidents, start, DemoThresholdM, nil)
+			checkpoints, samples, labels, _ := generateTrip(route, Incidents, start, DemoThresholdM, nil)
 			report := Analyze(route.Line, route.SegmentStreet, checkpoints, samples, DemoThresholdM)
 			comparison := CompareTrip(route.ID, report, samples, labels)
 			if len(report.Deviations) != 0 || len(comparison.Matches) != len(checkpoints) ||

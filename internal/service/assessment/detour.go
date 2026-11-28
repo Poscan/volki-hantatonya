@@ -3,12 +3,20 @@ package assessment
 import (
 	"fmt"
 	"math"
+	"time"
 
 	"surgut-transit/internal/roadnet"
 	"surgut-transit/pkg/geo"
 )
 
 const maxRoadSnapM = 12
+
+// RoadDetour preserves the directed road geometry before GPS sampling and noise.
+type RoadDetour struct {
+	From time.Time   `json:"from"`
+	To   time.Time   `json:"to"`
+	Path []geo.Point `json:"path"`
+}
 
 // A roadAnchor lies either at a vertex or on a directed edge. from and to
 // coincide for vertex anchors, so the routing search can use any incident road.

@@ -18,6 +18,42 @@ function attachTripDemo(map, liveLayers, setFleetClock, showFleetTab) {
 	const clock = (at) => at ? timeFormat.format(new Date(at)) : '—';
 	const latLng = (point) => [point.lat, point.lon];
 	const at = (sample) => Date.parse(sample.at);
+	const insideDetour = (time, detour) => Date.parse(detour.from) <= time && time <= Date.parse(detour.to);
+
+	function samplePositionOnMap(trip, index) {
+		const sample = trip.telemetry[index];
+		const time = at(sample);
+		const road = trip.roadDetours?.find((detour) => insideDetour(time, detour));
+		if (!road) {
+			const unknownDetour = trip.injected?.some((event) => event.kind === 'deviation' && insideDetour(time, event))
+				|| trip.report.deviations.some((event) => event.startIndex <= index && index <= event.endIndex);
+			return unknownDetour ? undefined : latLng(sample.position);
+		}
+		// Project the display marker onto a segment of the known road path.
+		// The observations used by the detector and exports stay untouched.
+		const point = sample.position;
+		const longitudeScale = Math.cos(point.lat * Math.PI / 180);
+		let nearest, bestDistance = Infinity;
+		for (let i = 1; i < road.path.length; i++) {
+			const a = road.path[i - 1], b = road.path[i];
+			const x = (a.lon - point.lon) * longitudeScale, y = a.lat - point.lat;
+			const dx = (b.lon - a.lon) * longitudeScale, dy = b.lat - a.lat;
+			const lengthSquared = dx * dx + dy * dy;
+			if (!lengthSquared) continue;
+			const fraction = Math.max(0, Math.min(1, -(x * dx + y * dy) / lengthSquared));
+			const distance = Math.hypot(x + fraction * dx, y + fraction * dy);
+			if (distance < bestDistance) {
+				bestDistance = distance;
+				nearest = [a.lat + fraction * (b.lat - a.lat), a.lon + fraction * (b.lon - a.lon)];
+			}
+		}
+		return nearest;
+	}
+
+	function intersectsDetour(samples, event, detour) {
+		return at(samples[event.startIndex]) <= Date.parse(detour.to) &&
+			Date.parse(detour.from) <= at(samples[event.endIndex]);
+	}
 	const planColor = '#1565c0';
 	const trackColor = '#087e69';
 	const matchedColor = '#9343b4';
@@ -129,6 +165,10 @@ function attachTripDemo(map, liveLayers, setFleetClock, showFleetTab) {
 			button.className = 'link-btn';
 			const focus = event.plannedPeak?.position ?? event.plannedStart?.position ?? start.position;
 			button.addEventListener('click', () => map.setView(latLng(focus), 15));
+		}
+		if (finished && report.deviations.some((event) =>
+			!trip.roadDetours?.some((detour) => intersectsDetour(trip.telemetry, event, detour)))) {
+			node('p', 'У части сходов нет сохранённой дорожной геометрии. Их параметры доступны в отчёте.', box);
 		}
 
 		const stops = node('details', '', box);
@@ -276,16 +316,45 @@ function attachTripDemo(map, liveLayers, setFleetClock, showFleetTab) {
 		const matched = matchesByTrip.get(trip);
 		if (matched?.visible) {
 			for (const segment of matched.result.segments ?? []) {
-				L.polyline(segment.geometry.map(latLng), { color: matchedColor, weight: 5, opacity: 0.95, interactive: false }).addTo(overlay);
+				L.polyline(segment.geometry.map(latLng), {
+					color: matchedColor, weight: 5, opacity: 0.95, interactive: false, smoothFactor: 0,
+				}).addTo(overlay);
 			}
 		}
-		const tracks = [[]];
+		const tracks = [];
+		let track;
+		const blocked = [
+			...(trip.roadDetours ?? []),
+			...(trip.injected ?? []).filter((event) => event.kind === 'deviation'),
+		].map(({ from, to }) => [Date.parse(from), Date.parse(to)]);
+		for (const event of trip.report.deviations) {
+			blocked.push([at(trip.telemetry[event.startIndex]), at(trip.telemetry[event.endIndex])]);
+		}
 		for (let i = 0; i < trip.telemetry.length; i++) {
 			const sample = trip.telemetry[i];
-			if (i > 0 && at(sample) - at(trip.telemetry[i - 1]) > gapMs) tracks.push([]);
-			tracks[tracks.length - 1].push(latLng(sample.position));
+			const time = at(sample);
+			if (blocked.some(([from, to]) => from <= time && time <= to)) {
+				track = undefined;
+				continue;
+			}
+			if (!track || time - at(trip.telemetry[i - 1]) > gapMs) {
+				track = [];
+				tracks.push(track);
+			}
+			track.push(latLng(sample.position));
 		}
 		L.polyline(tracks, { color: trackColor, weight: 3, dashArray: '6 4' }).addTo(overlay);
+		const bounds = plan.getBounds();
+		const latest = trip.telemetry.at(-1);
+		for (const detour of trip.roadDetours ?? []) {
+			if (!latest || at(latest) < Date.parse(detour.from)) break;
+			const detected = trip.report.deviations.some((event) => intersectsDetour(trip.telemetry, event, detour));
+			const layer = L.polyline(detour.path.map(latLng), {
+				color: detected ? deviationColor : trackColor,
+				weight: 5, smoothFactor: 0, className: 'trip-road-detour',
+			}).bindTooltip(detected ? 'Дорожный объезд со сходом' : 'Дорожный объезд').addTo(overlay);
+			bounds.extend(layer.getBounds());
+		}
 
 		for (const stop of trip.report.stops) {
 			const marker = L.circleMarker(latLng(stop.position), {
@@ -294,10 +363,10 @@ function attachTripDemo(map, liveLayers, setFleetClock, showFleetTab) {
 			marker.bindTooltip(node('span', stop.name + ' · ' + stopStatuses[stop.status]));
 		}
 		for (const event of trip.report.deviations) {
-			const points = trip.telemetry.slice(event.startIndex, event.endIndex + 1).map((sample) => latLng(sample.position));
-			L.polyline(points, { color: deviationColor, weight: 5 }).addTo(overlay);
-			L.circleMarker(points[0], { radius: 5, color: deviationColor }).bindTooltip('Начало схода').addTo(overlay);
-			L.circleMarker(points[points.length - 1], { radius: 5, color: deviationColor }).bindTooltip('Конец схода').addTo(overlay);
+			for (const [index, label] of [[event.startIndex, 'Начало схода'], [event.endIndex, 'Конец схода']]) {
+				const location = samplePositionOnMap(trip, index);
+				if (location) L.circleMarker(location, { radius: 5, color: deviationColor }).bindTooltip(label).addTo(overlay);
+			}
 			for (const [reference, label] of [
 				[event.plannedStart, 'Начало схода по плану'],
 				[event.plannedEnd, 'Конец схода по плану'],
@@ -309,7 +378,7 @@ function attachTripDemo(map, liveLayers, setFleetClock, showFleetTab) {
 				}).bindTooltip(label + ' · ' + wholeMeters.format(reference.distanceM) + ' м от начала').addTo(overlay);
 			}
 		}
-		if (fit) fitBounds(plan.getBounds());
+		if (fit) fitBounds(bounds);
 	}
 
 	function fitBounds(bounds) {
@@ -338,16 +407,15 @@ function attachTripDemo(map, liveLayers, setFleetClock, showFleetTab) {
 		if (redraw) drawTrip(selected, fit);
 		fleetMarkers.addTo(map);
 		for (const trip of trips.values()) {
-			const sample = trip.telemetry.at(-1);
+			const position = trip.telemetry.length && samplePositionOnMap(trip, trip.telemetry.length - 1);
 			const finished = trip.status === 'completed';
-			if (!sample) {
+			if (!position) {
 				if (trip.marker) fleetMarkers.removeLayer(trip.marker);
 				continue;
 			}
 			const unavailable = Boolean(trip.gpsUnavailable);
 			const color = unavailable ? '#716458' : finished ? (trip.report.passed ? trackColor : deviationColor) : planColor;
 			const radius = trip === selected ? 8 : 6;
-			const position = latLng(sample.position);
 			if (!trip.marker) {
 				trip.marker = L.circleMarker(position, { color: '#fff', weight: 2, fillOpacity: 1 })
 					.on('click', () => {
@@ -392,7 +460,7 @@ function attachTripDemo(map, liveLayers, setFleetClock, showFleetTab) {
 		const duration = at(samples[samples.length - 1]) - start;
 		const marker = L.circleMarker(latLng(samples[0].position), {
 			color: '#fff', fillColor: trackColor, fillOpacity: 1, radius: 8,
-		}).addTo(overlay);
+		});
 		const started = performance.now();
 		let index = 0;
 		byID('replay').textContent = 'Остановить';
@@ -400,8 +468,9 @@ function attachTripDemo(map, liveLayers, setFleetClock, showFleetTab) {
 			const elapsed = Math.min(1, (now - started) / 20000);
 			const instant = start + duration * elapsed;
 			while (index + 1 < samples.length && at(samples[index + 1]) <= instant) index++;
-			if (instant - at(samples[index]) <= gapMs) {
-				marker.setLatLng(latLng(samples[index].position));
+			const position = samplePositionOnMap(currentTrip, index);
+			if (position && instant - at(samples[index]) <= gapMs) {
+				marker.setLatLng(position);
 				overlay.addLayer(marker);
 			} else {
 				overlay.removeLayer(marker);

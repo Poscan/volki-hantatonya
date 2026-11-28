@@ -26,15 +26,16 @@ type Event struct {
 }
 
 type Trip struct {
-	ID        string      `json:"id"`
-	VehicleID string      `json:"vehicleId"`
-	RouteID   string      `json:"routeId"`
-	Scenario  string      `json:"scenario"`
-	PlannedAt time.Time   `json:"plannedAt"`
-	Path      []geo.Point `json:"path"`
-	Telemetry []Sample    `json:"telemetry"`
-	Injected  []Event     `json:"injected"`
-	Report    Report      `json:"report"`
+	ID          string       `json:"id"`
+	VehicleID   string       `json:"vehicleId"`
+	RouteID     string       `json:"routeId"`
+	Scenario    string       `json:"scenario"`
+	PlannedAt   time.Time    `json:"plannedAt"`
+	Path        []geo.Point  `json:"path"`
+	Telemetry   []Sample     `json:"telemetry"`
+	Injected    []Event      `json:"injected"`
+	Report      Report       `json:"report"`
+	RoadDetours []RoadDetour `json:"roadDetours,omitempty"`
 }
 
 type checkpoint struct {
@@ -45,33 +46,33 @@ type checkpoint struct {
 // Demo generates a single circuit with a fixed schedule. Only its GPS samples
 // are passed to Analyze. Injected events are kept as independent reference data.
 func Demo(route *model.Route, scenario string, start time.Time, threshold float64, graph *roadnet.Graph) Trip {
-	checkpoints, samples, labels := generateTrip(route, scenario, start, threshold, graph)
+	checkpoints, samples, labels, roadDetours := generateTrip(route, scenario, start, threshold, graph)
 	trip := Trip{
 		ID: route.ID + "-" + scenario, VehicleID: "demo-01", RouteID: route.ID, Scenario: scenario,
-		PlannedAt: start, Path: route.Line.Points, Telemetry: samples, Injected: labels,
+		PlannedAt: start, Path: route.Line.Points, Telemetry: samples, Injected: labels, RoadDetours: roadDetours,
 	}
 	trip.Report = Analyze(route.Line, route.SegmentStreet, checkpoints, samples, threshold)
 	return trip
 }
 
-func generateTrip(route *model.Route, scenario string, start time.Time, threshold float64, graph *roadnet.Graph) ([]Checkpoint, []Sample, []Event) {
+func generateTrip(route *model.Route, scenario string, start time.Time, threshold float64, graph *roadnet.Graph) ([]Checkpoint, []Sample, []Event, []RoadDetour) {
 	checkpoints, samples := generateBaseline(route, start, nil)
 	labels := []Event{}
+	var roadDetours []RoadDetour
 	if scenario == Incidents {
-		var detour Event
-		samples, labels, detour = inject(samples, route.Line, threshold, graph)
+		samples, labels, roadDetours = inject(samples, route.Line, threshold, graph)
 		// Reference arrivals use the planned schedule and injected waits,
 		// before the detector sees GPS. The loop preserves all scheduled stops.
 		for i, stop := range checkpoints {
 			arrival := stop.Planned.Add(demoDelay)
-			if arrival.After(detour.From) {
-				arrival = arrival.Add(detour.To.Sub(detour.From))
+			if len(roadDetours) > 0 && arrival.After(roadDetours[0].From) {
+				arrival = arrival.Add(roadDetours[0].To.Sub(roadDetours[0].From))
 			}
 			labels = append(labels, Event{Kind: LateArrivalKind, From: arrival, To: arrival, StopIndex: &i})
 		}
 		sort.SliceStable(labels, func(i, j int) bool { return labels[i].From.Before(labels[j].From) })
 	}
-	return checkpoints, samples, labels
+	return checkpoints, samples, labels, roadDetours
 }
 
 // Movement slots stay on the five-second clock before waits or event effects.
@@ -129,7 +130,7 @@ func appendLeg(samples []Sample, path geo.Polyline, from, to float64, at time.Ti
 	return samples
 }
 
-func inject(samples []Sample, path geo.Polyline, threshold float64, graph *roadnet.Graph) ([]Sample, []Event, Event) {
+func inject(samples []Sample, path geo.Polyline, threshold float64, graph *roadnet.Graph) ([]Sample, []Event, []RoadDetour) {
 	event := func(kind string, first, last int) Event {
 		return Event{Kind: kind, From: samples[first].At, To: samples[last].At}
 	}
@@ -140,14 +141,17 @@ func inject(samples []Sample, path geo.Polyline, threshold float64, graph *roadn
 	events := []Event{{Kind: "late_start", From: delayFrom, To: samples[0].At}}
 	last := len(samples) - 1
 	if last < 25 {
-		return samples, events, Event{}
+		return samples, events, nil
 	}
 
 	outlier := movingWindow(samples, last/8, 1, last/5-1, 1)
 	gap := movingWindow(samples, last*83/100, last*75/100, last-1, 3)
 	samples, detour := insertPresetDetour(graph, path, samples, threshold)
-	if !detour.From.IsZero() {
-		events = append(events, detour, Event{Kind: EventReturn, From: detour.To, To: detour.To})
+	var roadDetours []RoadDetour
+	if len(detour.Path) > 0 {
+		roadDetours = append(roadDetours, detour)
+		events = append(events, Event{Kind: deviationKind, From: detour.From, To: detour.To},
+			Event{Kind: EventReturn, From: detour.To, To: detour.To})
 		if gap >= 0 {
 			gap += int(detour.To.Sub(detour.From) / SampleInterval)
 		}
@@ -160,14 +164,14 @@ func inject(samples []Sample, path geo.Polyline, threshold float64, graph *roadn
 		events = append(events, event(EventGPSGap, gap, gap+2))
 		samples = append(samples[:gap:gap], samples[gap+3:]...)
 	}
-	return samples, events, detour
+	return samples, events, roadDetours
 }
 
 // Insert a road loop at a moving observation so every scheduled stop remains
 // in the track. The bus rejoins at the departure point before continuing.
-func insertPresetDetour(graph *roadnet.Graph, path geo.Polyline, samples []Sample, threshold float64) ([]Sample, Event) {
+func insertPresetDetour(graph *roadnet.Graph, path geo.Polyline, samples []Sample, threshold float64) ([]Sample, RoadDetour) {
 	if graph == nil {
-		return samples, Event{}
+		return samples, RoadDetour{}
 	}
 	last := len(samples) - 1
 	const maximumDetourKMH = 70
@@ -180,7 +184,8 @@ func insertPresetDetour(graph *roadnet.Graph, path geo.Polyline, samples []Sampl
 		for _, steps := range []int{24, 36, 48, 60, 72} {
 			loop := make([]Sample, steps+1)
 			loop[0], loop[steps] = anchor, anchor
-			if _, err := applyDetour(graph, path, loop, threshold+25, nil); err != nil {
+			geometry, err := applyDetour(graph, path, loop, threshold+25, nil)
+			if err != nil {
 				break
 			}
 			if slices.ContainsFunc(loop, func(sample Sample) bool {
@@ -200,10 +205,10 @@ func insertPresetDetour(graph *roadnet.Graph, path geo.Polyline, samples []Sampl
 				sample.At = sample.At.Add(duration)
 				track = append(track, sample)
 			}
-			return track, Event{Kind: deviationKind, From: anchor.At, To: anchor.At.Add(duration)}
+			return track, RoadDetour{From: anchor.At, To: anchor.At.Add(duration), Path: geometry.line.Points}
 		}
 	}
-	return samples, Event{}
+	return samples, RoadDetour{}
 }
 
 // Require one sustained excursion with margin for sampling and GPS smoothing.

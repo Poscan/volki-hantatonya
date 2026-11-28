@@ -62,6 +62,32 @@ func TestShortestPath(t *testing.T) {
 	}
 }
 
+func TestBuildExcludesShortcutsClosedToBuses(t *testing.T) {
+	for _, tc := range []struct {
+		tags map[string]string
+		want int
+	}{
+		{map[string]string{"highway": "footway"}, 2},
+		{map[string]string{"highway": "motorway", "area": "yes"}, 2},
+		{map[string]string{"highway": "motorway", "motor_vehicle": "no"}, 2},
+		{map[string]string{"highway": "motorway", "bus": "no", "motor_vehicle": "yes"}, 2},
+		{map[string]string{"highway": "motorway", "bus": "designated", "motor_vehicle": "no"}, 1},
+	} {
+		data := testData()
+		data.Ways = append(data.Ways, osm.Way{ID: 13, Nodes: []int64{1, 3}, Tags: tc.tags})
+		g, err := Build(data, geo.BBox{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		from, _ := g.Nearest(geo.Point{Lat: 61.25, Lon: 73.30})
+		to, _ := g.Nearest(geo.Point{Lat: 61.25, Lon: 73.32})
+		steps, err := g.ShortestPath(from, to)
+		if err != nil || len(steps) != tc.want {
+			t.Errorf("shortcut %+v: %d steps, want %d; err=%v", tc.tags, len(steps), tc.want, err)
+		}
+	}
+}
+
 func TestOneway(t *testing.T) {
 	data := &osm.Data{
 		Nodes: map[int64]osm.Node{
