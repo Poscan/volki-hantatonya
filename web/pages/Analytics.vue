@@ -16,6 +16,10 @@ const useLatestEnd = ref(true);
 const loading = ref('');
 const error = ref('');
 const periodError = ref('');
+const thresholdM = ref('');
+const thresholdError = ref('');
+const minThresholdM = 10;
+const maxThresholdM = 1000;
 let request;
 
 const routes = computed(() => [...new Map(trips.value.map((trip) => [trip.routeId, trip.routeNumber]))]
@@ -68,14 +72,28 @@ function selectTrip() {
 	useLatestEnd.value = true;
 }
 
+function isValidThreshold(value) {
+	return value === '' || (value >= minThresholdM && value <= maxThresholdM);
+}
+
+function tripUrl() {
+	const url = base + '/' + encodeURIComponent(tripId.value);
+	return thresholdM.value === '' ? url : url + '?thresholdM=' + thresholdM.value;
+}
+
 function generate() {
+	if (!isValidThreshold(thresholdM.value)) {
+		thresholdError.value = 'Допуск от маршрута - от ' + minThresholdM + ' до ' + maxThresholdM + ' м.';
+		return;
+	}
+	thresholdError.value = '';
 	const period = parsePeriod(from.value, to.value);
 	if (!period && !useLatestEnd.value) {
 		periodError.value = 'Конец периода должен быть не раньше начала.';
 		return;
 	}
 	periodError.value = '';
-	load(base + '/' + encodeURIComponent(tripId.value), 'данные рейса', (trip) => {
+	load(tripUrl(), 'данные рейса', (trip) => {
 		if (useLatestEnd.value) to.value = tripPeriod(trip).to;
 		const updatedPeriod = parsePeriod(from.value, to.value);
 		if (!updatedPeriod) {
@@ -134,10 +152,15 @@ onUnmounted(() => {
 					<input v-model="to" type="datetime-local" step="1" required :disabled="!selectedTrip || !!loading"
 						@input="periodError = ''; useLatestEnd = false">
 				</label>
+				<label>
+					Допуск от маршрута, м
+					<input v-model.number="thresholdM" type="number" :min="minThresholdM" :max="maxThresholdM" step="1"
+						placeholder="как на сервере" :disabled="!selectedTrip || !!loading" @input="thresholdError = ''">
+				</label>
 				<ElButton type="primary" native-type="submit" :disabled="!selectedTrip || !!loading">Сформировать отчёт</ElButton>
 			</form>
 			<p v-if="loading" role="status">Загружаем {{ loading }}…</p>
-			<p v-if="error || periodError" role="alert">{{ error || periodError }}</p>
+			<p v-if="error || periodError || thresholdError" role="alert">{{ error || periodError || thresholdError }}</p>
 		</section>
 
 		<TripAnalyticsReport v-if="result" :result="result" />
