@@ -28,7 +28,7 @@ jobs:
         uses: docker/login-action@v3
         with:
           username: placdevwork
-          password: IN5779191s
+          password: 123123123
 
       - name: Build and push image
         uses: docker/build-push-action@v6
