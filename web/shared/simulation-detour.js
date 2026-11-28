@@ -50,3 +50,23 @@ export function detourEvents(plan) {
 	}
 	return events.sort((a, b) => a.seconds - b.seconds);
 }
+
+export function detourReport(plan, seconds) {
+	const happened = ({ fromSeconds }) => fromSeconds <= seconds;
+	const closures = (plan?.closures ?? []).filter(happened);
+	const detours = (plan?.detours ?? []).filter(happened);
+	const skippedStops = (plan?.skippedStops ?? []).filter((stop) => stop.seconds <= seconds);
+	let extraDistanceM = 0;
+	let extraSeconds = 0;
+	for (const detour of detours) {
+		extraDistanceM += detour.extraDistanceM;
+		extraSeconds += detour.extraSeconds;
+	}
+	return { closures, detours, skippedStops, extraDistanceM, extraSeconds };
+}
+
+export function closurePeriod(plan, closure, clock) {
+	const from = clock(plan.departureAt, closure.fromSeconds);
+	if (closure.toSeconds === undefined) return 'с ' + from + ' до конца рейса';
+	return 'с ' + from + ' до ' + clock(plan.departureAt, closure.toSeconds);
+}

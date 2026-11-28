@@ -4,7 +4,7 @@ import MapWorkspace from '../components/MapWorkspace.vue';
 import SimulationRouteMap from '../components/SimulationRouteMap.vue';
 import SimulationTripLog from '../components/SimulationTripLog.vue';
 import { trafficClock, trafficColors } from '../shared/road-traffic.js';
-import { activeClosures, closureRequests, detourCost } from '../shared/simulation-detour.js';
+import { activeClosures, closurePeriod, closureRequests, detourCost, detourReport } from '../shared/simulation-detour.js';
 import { elapsedLabel, timelinePoint, tripClock } from '../shared/simulation-timeline.js';
 import './simulations.css';
 
@@ -65,6 +65,7 @@ const signalWaitSeconds = computed(() => plan.value?.signalWaits.reduce((total, 
 	total + Math.max(0, Math.min(elapsed.value, wait.toSeconds) - wait.fromSeconds), 0) ?? 0);
 const numberFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
 const closures = computed(() => activeClosures(plan.value));
+const incidents = computed(() => detourReport(plan.value, elapsed.value));
 
 async function loadStops() {
 	catalogError.value = '';
@@ -300,7 +301,27 @@ onBeforeUnmount(() => {
 					<div><dt>Пройдено</dt><dd>{{ numberFormat.format(traveledKm) }} км</dd></div>
 					<div><dt>На светофорах</dt><dd>{{ elapsedLabel(signalWaitSeconds) }}</dd></div>
 					<div v-if="plan.trafficEnabled"><dt>Задержка от трафика</dt><dd>+{{ elapsedLabel(trafficDelay) }}</dd></div>
+					<template v-if="incidents.closures.length">
+						<div><dt>Аварии</dt><dd>{{ incidents.closures.length }}</dd></div>
+						<div><dt>Объезд</dt><dd>{{ detourCost(incidents) }}</dd></div>
+						<div><dt>Пропущено</dt><dd>{{ incidents.skippedStops.length }} ост.</dd></div>
+					</template>
 				</dl>
+				<ul v-if="incidents.closures.length" class="simulation-trip-stats__incidents" aria-label="Аварии и объезды">
+					<li v-for="(closure, index) in incidents.closures" :key="'closure-' + index">
+						<button class="link-btn" type="button" @click="map?.locate({ position: closure.roadPosition })">
+							⛔ {{ closure.roadName || 'Дорога без названия' }}</button>
+						<span>{{ closurePeriod(plan, closure, tripClock) }}</span>
+					</li>
+					<li v-for="(detour, index) in incidents.detours" :key="'detour-' + index">
+						<span>Объезд {{ tripClock(plan.departureAt, detour.fromSeconds) }}-{{ tripClock(plan.departureAt, detour.toSeconds) }}</span>
+						<span>{{ detourCost(detour) }}</span>
+					</li>
+					<li v-if="incidents.skippedStops.length">
+						<span>Пропущены</span>
+						<span>{{ incidents.skippedStops.map(({ name }) => name).join(', ') }}</span>
+					</li>
+				</ul>
 			</section>
 		</template>
 
