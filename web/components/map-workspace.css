@@ -188,3 +188,66 @@
 		left: 50%;
 	}
 }
+
+.map-workspace__sheet {
+	position: absolute;
+	z-index: 2;
+	right: 0;
+	bottom: 0;
+	left: 0;
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+	border-top: 1px solid var(--line);
+	border-radius: 16px 16px 0 0;
+	background: var(--bg);
+	box-shadow: 0 -4px 20px rgba(15, 23, 42, 0.18);
+	transition: height .22s ease;
+}
+
+.map-workspace__sheet.is-dragging {
+	transition: none;
+}
+
+.map-workspace__sheet-heading {
+	flex: none;
+	padding-top: 8px;
+	touch-action: none;
+	cursor: grab;
+	user-select: none;
+}
+
+.map-workspace__grip {
+	display: block;
+	width: 40px;
+	height: 5px;
+	margin: 0 auto;
+	border-radius: 3px;
+	background: var(--line);
+}
+
+.map-workspace__sheet .map-workspace__heading {
+	padding: 6px 16px 10px;
+}
+
+.map-workspace__sheet .map-workspace__heading h1 {
+	font-size: 17px;
+}
+
+.map-workspace__sheet .map-workspace__controls {
+	flex: 1;
+	padding: 12px 16px 20px;
+}
+
+.map-workspace__sheet-part {
+	margin-bottom: 14px;
+}
+
+.map-workspace__sheet-part:last-child {
+	margin: 14px 0 0;
+}
+
+.map-workspace__sheet .simulation-journal,
+.map-workspace__sheet .simulation-trip-stats {
+	box-shadow: none;
+}

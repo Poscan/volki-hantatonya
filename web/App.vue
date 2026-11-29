@@ -1,11 +1,12 @@
 <script setup>
 import { useRoute } from 'vue-router';
+import { DataAnalysis, Guide, MapLocation } from '@element-plus/icons-vue';
 
 const route = useRoute();
 const navigation = [
-	{ name: 'map', label: 'Карта' },
-	{ name: 'simulations', label: 'Симуляции' },
-	{ name: 'analytics', label: 'Аналитика' },
+	{ name: 'map', label: 'Карта', icon: MapLocation },
+	{ name: 'simulations', label: 'Симуляции', icon: Guide },
+	{ name: 'analytics', label: 'Аналитика', icon: DataAnalysis },
 ];
 </script>
 
@@ -31,4 +32,12 @@ const navigation = [
 			<component :is="Component" :key="current.path" />
 		</RouterView>
 	</main>
+	<nav class="app-tabs" aria-label="Разделы приложения">
+		<RouterLink v-for="item in navigation" :key="item.name" :to="{ name: item.name }"
+			:class="{ 'is-active': route.name === item.name }"
+			:aria-current="route.name === item.name ? 'page' : undefined">
+			<component :is="item.icon" class="app-tabs__icon" aria-hidden="true" />
+			<span>{{ item.label }}</span>
+		</RouterLink>
+	</nav>
 </template>

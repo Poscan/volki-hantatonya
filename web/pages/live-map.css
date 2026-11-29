@@ -150,3 +150,9 @@
 .live-map__popup table { margin-top: 6px; border-collapse: collapse; }
 .live-map__popup td { padding: 1px 8px 1px 0; vertical-align: top; }
 .live-map__popup td:first-child { color: #6b7280; }
+
+@media (max-width: 740px) {
+	.live-map .route input { width: 24px; height: 24px; margin-right: 6px; }
+	.live-map__route-focus { min-height: 48px; }
+	.live-map .toggle { min-height: 40px; }
+}

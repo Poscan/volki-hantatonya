@@ -446,3 +446,11 @@
 	color: var(--muted);
 	text-align: right;
 }
+
+@media (max-width: 740px) {
+	.simulation-form__field input:is([type=time], [type=date], [type=number]) { min-height: 44px; }
+	.simulation-stops__actions button { width: 44px; height: 40px; font-size: 16px; }
+	.simulation-search button { min-height: 44px; padding: 10px 8px; }
+	.simulation-traffic { min-height: 40px; }
+	.map-workspace__sheet .simulation-journal ol { max-height: 45dvh; }
+}
