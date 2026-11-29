@@ -269,12 +269,13 @@
 
 .simulation-trip-stats header {
 	display: flex;
+	align-items: baseline;
 	justify-content: space-between;
 	gap: 6px;
 	overflow-wrap: anywhere;
 }
 
-.simulation-trip-stats header span,
+.simulation-trip-stats header > span,
 .simulation-trip-stats dt {
 	color: var(--muted);
 	font-size: 12px;

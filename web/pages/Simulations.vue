@@ -5,7 +5,8 @@ import SimulationRouteMap from '../components/SimulationRouteMap.vue';
 import SimulationTripLog from '../components/SimulationTripLog.vue';
 import { trafficClock, trafficColors } from '../shared/road-traffic.js';
 import { activeClosures, closurePeriod, closureRequests, detourCost, detourReport } from '../shared/simulation-detour.js';
-import { elapsedLabel, timelinePoint, tripClock } from '../shared/simulation-timeline.js';
+import { elapsedLabel, tripClock } from '../shared/simulation-timeline.js';
+import { fleetProgress, tripProgress } from '../shared/simulation-stats.js';
 import './simulations.css';
 
 const api = '/api/v1/simulation';
@@ -28,6 +29,7 @@ const maxIntervalMinutes = ref(60);
 const buses = ref(1);
 const intervalMinutes = ref(5);
 const shownBus = ref(0);
+const showBusStats = ref(false);
 const loadingStops = ref(true);
 const turnsAvailable = ref(false);
 const building = ref(false);
@@ -55,29 +57,27 @@ const matches = computed(() => {
 const convoyValid = computed(() => Number.isInteger(buses.value) && buses.value >= 1 && buses.value <= maxBuses.value &&
 	(buses.value === 1 || (Number.isInteger(intervalMinutes.value) && intervalMinutes.value >= 1 && intervalMinutes.value <= maxIntervalMinutes.value)));
 const ready = computed(() => Boolean(number.value.trim()) && selected.value.length >= 2 && turnsAvailable.value && departureDate.value && departure.value && convoyValid.value && !building.value && !trafficLoading.value);
-const fleet = computed(() => plan.value ? [plan.value, ...plan.value.followers] : []);
+const fleet = computed(() => plan.value ? [plan.value, ...(plan.value.followers ?? [])] : []);
 const intervalSeconds = computed(() => plan.value?.intervalSeconds ?? 0);
 const shown = computed(() => fleet.value[Math.min(shownBus.value, fleet.value.length - 1)] ?? null);
 const shownOffset = computed(() => Math.min(shownBus.value, fleet.value.length - 1) * intervalSeconds.value);
-const shownElapsed = computed(() => Math.max(0, elapsed.value - shownOffset.value));
 const shownStarted = computed(() => started.value && elapsed.value >= shownOffset.value);
+const shownProgress = computed(() => shown.value ? tripProgress(shown.value, shownStarted.value ? elapsed.value - shownOffset.value : -1) : null);
+const shownElapsed = computed(() => shownProgress.value?.elapsed ?? 0);
 const tripEnd = computed(() => fleet.value.reduce((end, bus, i) => Math.max(end, i * intervalSeconds.value + bus.durationSeconds), 0));
 const finished = computed(() => plan.value && elapsed.value >= tripEnd.value);
 const shownFinished = computed(() => shown.value && shownElapsed.value >= shown.value.durationSeconds);
 const turnaround = computed(() => shown.value?.turnaround);
 const returning = computed(() => turnaround.value && shownElapsed.value >= turnaround.value.departureSeconds);
 const atTerminus = computed(() => turnaround.value && shownElapsed.value >= turnaround.value.arrivalSeconds && !returning.value);
-const visited = computed(() => shownStarted.value ? (shown.value?.stops.filter(({ seconds }) => seconds <= shownElapsed.value).length ?? 0) : 0);
+const visited = computed(() => shownProgress.value?.visited ?? 0);
 const nextStop = computed(() => shown.value?.stops[visited.value || 1]);
-const movement = computed(() => shown.value ? timelinePoint(shown.value.path, shownElapsed.value) : null);
-const traveledKm = computed(() => (movement.value?.distanceM ?? 0) / 1000);
-const trafficDelay = computed(() => movement.value?.trafficDelaySeconds ?? 0);
+const showFleetStats = computed(() => fleet.value.length > 1 && !showBusStats.value);
+const stats = computed(() => showFleetStats.value ? fleetProgress(fleet.value, elapsed.value, intervalSeconds.value) : shownProgress.value);
 const trafficBucket = computed(() => Math.floor((Date.parse(departureAt.value) / 1000 + elapsed.value) / 30));
 const trafficTime = computed(() => Number.isFinite(trafficBucket.value) ? trafficClock(trafficBucket.value * 30) : null);
 const waitingForSignal = computed(() => shown.value?.signalWaits.some(({ fromSeconds, toSeconds }) =>
 	shownElapsed.value >= fromSeconds && shownElapsed.value < toSeconds));
-const signalWaitSeconds = computed(() => shown.value?.signalWaits.reduce((total, wait) =>
-	total + Math.max(0, Math.min(shownElapsed.value, wait.toSeconds) - wait.fromSeconds), 0) ?? 0);
 const numberFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
 const closures = computed(() => activeClosures(plan.value));
 const incidents = computed(() => detourReport(shown.value, shownElapsed.value));
@@ -132,6 +132,7 @@ function invalidatePlan() {
 	building.value = false;
 	routeError.value = '';
 	shownBus.value = 0;
+	showBusStats.value = false;
 	resetPlayback();
 	plan.value = null;
 	basePlan.value = null;
@@ -307,27 +308,37 @@ onBeforeUnmount(() => {
 
 		<template v-if="plan && started" #bottom>
 			<section class="simulation-trip-stats" aria-label="Статистика поездки">
-				<header><strong>Рейс {{ shown.number }}<template v-if="fleet.length > 1"> · автобус {{ shownBus + 1 }} из {{ fleet.length }}</template></strong>
-					<span v-if="!shownStarted">Ещё не выехал</span>
-					<span v-else-if="shownFinished">Завершён</span>
-					<span v-else-if="!playing">Пауза</span>
-					<span v-else-if="waitingForSignal">Ожидание зелёного</span>
-					<span v-else-if="atTerminus">Стоянка на конечной</span>
-					<span v-else>{{ returning ? 'В пути обратно' : 'В пути туда' }}</span>
+				<header>
+					<template v-if="showFleetStats">
+						<strong>Среднее по автобусам</strong>
+						<span>{{ finished ? 'Завершили' : 'Выехали' }} {{ stats.count }} из {{ fleet.length }}</span>
+					</template>
+					<template v-else>
+						<strong>Рейс {{ shown.number }}<template v-if="fleet.length > 1"> · автобус {{ shownBus + 1 }} из {{ fleet.length }}</template></strong>
+						<span v-if="!shownStarted">Ещё не выехал</span>
+						<span v-else-if="shownFinished">Завершён</span>
+						<span v-else-if="!playing">Пауза</span>
+						<span v-else-if="waitingForSignal">Ожидание зелёного</span>
+						<span v-else-if="atTerminus">Стоянка на конечной</span>
+						<span v-else>{{ returning ? 'В пути обратно' : 'В пути туда' }}</span>
+					</template>
+					<ElButton v-if="fleet.length > 1" link type="primary" size="small" native-type="button" @click="showBusStats = !showBusStats">
+						{{ showFleetStats ? 'Автобус №' + (shownBus + 1) : 'Среднее' }}
+					</ElButton>
 				</header>
 				<dl>
-					<div><dt>Остановки</dt><dd>{{ visited }} / {{ shown.stops.length }}</dd></div>
-					<div><dt>Время в пути</dt><dd>{{ elapsedLabel(shownElapsed) }}</dd></div>
-					<div><dt>Пройдено</dt><dd>{{ numberFormat.format(traveledKm) }} км</dd></div>
-					<div><dt>На светофорах</dt><dd>{{ elapsedLabel(signalWaitSeconds) }}</dd></div>
-					<div v-if="shown.trafficEnabled"><dt>Задержка от трафика</dt><dd>+{{ elapsedLabel(trafficDelay) }}</dd></div>
-					<template v-if="incidents.closures.length">
+					<div><dt>Остановки</dt><dd>{{ numberFormat.format(stats.visited) }} / {{ numberFormat.format(stats.stops) }}</dd></div>
+					<div><dt>Время в пути</dt><dd>{{ elapsedLabel(stats.elapsed) }}</dd></div>
+					<div><dt>Пройдено</dt><dd>{{ numberFormat.format(stats.distanceM / 1000) }} км</dd></div>
+					<div><dt>На светофорах</dt><dd>{{ elapsedLabel(stats.signalWaitSeconds) }}</dd></div>
+					<div v-if="shown.trafficEnabled"><dt>Задержка от трафика</dt><dd>+{{ elapsedLabel(stats.trafficDelaySeconds) }}</dd></div>
+					<template v-if="!showFleetStats && incidents.closures.length">
 						<div><dt>Аварии</dt><dd>{{ incidents.closures.length }}</dd></div>
 						<div><dt>Объезд</dt><dd>{{ detourCost(incidents) }}</dd></div>
 						<div><dt>Пропущено</dt><dd>{{ incidents.skippedStops.length }} ост.</dd></div>
 					</template>
 				</dl>
-				<ul v-if="incidents.closures.length" class="simulation-trip-stats__incidents" aria-label="Аварии и объезды">
+				<ul v-if="!showFleetStats && incidents.closures.length" class="simulation-trip-stats__incidents" aria-label="Аварии и объезды">
 					<li v-for="(closure, index) in incidents.closures" :key="'closure-' + index">
 						<button class="link-btn" type="button" @click="map?.locate({ position: closure.roadPosition })">
 							⛔ {{ closure.roadName || 'Дорога без названия' }}</button>
