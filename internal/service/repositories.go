@@ -21,3 +21,10 @@ type TileRepository interface {
 	Save(t tilemodel.Coord, data []byte, m tilemodel.Meta) error
 	SaveMeta(t tilemodel.Coord, m tilemodel.Meta) error
 }
+
+// BuildingRepository — кэш зданий (сжатый GeoJSON).
+type BuildingRepository interface {
+	// Find — ошибка с os.ErrNotExist — кэша нет
+	Find() ([]byte, error)
+	Save(data []byte) error
+}

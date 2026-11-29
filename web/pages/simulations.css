@@ -149,7 +149,16 @@
 	accent-color: #147aee;
 }
 
-.simulation-map__bus,
+.simulation-map__gl {
+	width: 100%;
+	height: 100%;
+}
+
+.simulation-map__pin {
+	width: 26px;
+	height: 26px;
+}
+
 .simulation-map__waypoint {
 	display: grid;
 	place-items: center;
@@ -161,23 +170,36 @@
 	font-weight: 700;
 }
 
-.simulation-map__bus {
-	background: #f4c147;
-	font-size: 16px;
-}
-
-.simulation-map__bus small {
-	position: absolute;
-	top: -8px;
-	right: -8px;
-	min-width: 16px;
-	padding: 0 3px;
-	border-radius: 8px;
+.simulation-map__bus-label {
+	padding: 1px 7px;
+	border: 2px solid #fff;
+	border-radius: 10px;
 	background: #113e6a;
 	color: #fff;
-	font-size: 11px;
-	line-height: 16px;
-	text-align: center;
+	font-weight: 700;
+	white-space: nowrap;
+	pointer-events: none;
+}
+
+.simulation-map__follow {
+	position: absolute;
+	z-index: 1;
+	top: 112px;
+	right: 10px;
+	max-width: 130px;
+	padding: 6px 10px;
+	border: 1px solid var(--line);
+	border-radius: 8px;
+	background: var(--bg);
+	color: var(--fg);
+	box-shadow: var(--shadow);
+	font: inherit;
+	font-size: 12px;
+	cursor: pointer;
+}
+
+.simulation-map__gl .maplibregl-popup-content {
+	color: #1b1f24;
 }
 
 .simulation-departure {
@@ -371,9 +393,8 @@
 	cursor: pointer;
 }
 
-.map-workspace__canvas.is-placing-closure,
-.map-workspace__canvas.is-placing-closure .leaflet-interactive {
-	cursor: crosshair;
+.map-workspace__canvas.is-placing-closure .maplibregl-canvas {
+	cursor: crosshair !important;
 }
 
 .simulation-closures {

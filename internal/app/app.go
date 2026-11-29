@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"path/filepath"
 
 	"buf.build/go/protovalidate"
 	pvinterceptor "github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/protovalidate"
@@ -11,15 +12,19 @@ import (
 	asset "surgut-transit"
 	"surgut-transit/internal/app/boot"
 	"surgut-transit/internal/client/egts"
+	"surgut-transit/internal/client/osm"
 	tileclient "surgut-transit/internal/client/tile"
+	buildinghttp "surgut-transit/internal/handler/building/http"
 	plannerhttp "surgut-transit/internal/handler/planner/http"
 	signalhttp "surgut-transit/internal/handler/signal/http"
 	tilehttp "surgut-transit/internal/handler/tile/http"
 	traffichttp "surgut-transit/internal/handler/traffic/http"
 	transitgrpc "surgut-transit/internal/handler/transit/grpc"
 	triphttp "surgut-transit/internal/handler/trip/http"
+	buildingrepo "surgut-transit/internal/repository/building"
 	routerepo "surgut-transit/internal/repository/route"
 	tilerepo "surgut-transit/internal/repository/tile"
+	buildingsvc "surgut-transit/internal/service/building"
 	plannersvc "surgut-transit/internal/service/planner"
 	routesvc "surgut-transit/internal/service/route"
 	signalsvc "surgut-transit/internal/service/signal"
@@ -130,6 +135,13 @@ func StartApplication(ctx context.Context, cfg *Config) error {
 		logger,
 	)
 
+	// Здания для 3D-карты: выгружаются из OSM при первом обращении
+	buildingSvc := buildingsvc.NewService(
+		osm.NewClient(cfg.OSM, logger),
+		buildingrepo.NewDiskRepository(filepath.Join(filepath.Dir(cfg.OSM.CachePath), "surgut-buildings.geojson.gz")),
+		logger,
+	)
+
 	// gRPC и REST
 	validator, err := protovalidate.New()
 	if err != nil {
@@ -150,6 +162,7 @@ func StartApplication(ctx context.Context, cfg *Config) error {
 					traffichttp.NewTrafficAPIHandler(trafficLayer),
 					triphttp.NewTripsAPIHandler(tripSvc),
 					signalhttp.NewSignalsAPIHandler(signalSvc),
+					buildinghttp.NewBuildingsAPIHandler(logger, buildingSvc),
 				).
 				WithMiddlewares(gateway.DisableCORSMiddleware()),
 			gateway.NewSwaggerService(cfg.Env != "prod", asset.OpenAPISpec, asset.OpenAPISpecName),

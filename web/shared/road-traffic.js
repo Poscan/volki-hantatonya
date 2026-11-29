@@ -1,5 +1,3 @@
-import L from 'leaflet';
-
 const local = new Intl.DateTimeFormat('en-GB', {
 	timeZone: 'Asia/Yekaterinburg', weekday: 'short',
 	hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
@@ -18,7 +16,7 @@ export function trafficClock(epochSeconds, slotMinutes = 15) {
 	};
 }
 
-function trafficLevel(profile, clock, influence) {
+export function trafficLevel(profile, clock, influence) {
 	const day = (weekend) => weekend ? profile.weekend : profile.weekday;
 	const currentDay = day(clock.weekend);
 	const last = currentDay.length - 1;
@@ -34,7 +32,7 @@ function trafficLevel(profile, clock, influence) {
 }
 
 export const trafficColors = ['#2db784', '#eea324', '#dc4e58'];
-function trafficColor(factor) {
+export function trafficColor(factor) {
 	const colorRamp = [.98, .90, .72];
 	if (factor >= colorRamp[0]) return trafficColors[0];
 	if (factor <= colorRamp[2]) return trafficColors[2];
@@ -46,40 +44,4 @@ function trafficColor(factor) {
 		return Math.round(a + (b - a) * fraction).toString(16).padStart(2, '0');
 	});
 	return '#' + components.join('');
-}
-
-export function createRoadTrafficOverlay(map, data) {
-	let pane = map.getPane('simulationTraffic');
-	if (!pane) {
-		pane = map.createPane('simulationTraffic');
-		pane.style.zIndex = '395';
-	}
-	const layer = L.layerGroup().addTo(map);
-	const segments = new Map();
-	for (const edge of data.edges) {
-		const lines = segments.get(edge.profile_id) ?? [];
-		lines.push(edge.points.map(({ lat, lon }) => [lat, lon]));
-		segments.set(edge.profile_id, lines);
-	}
-	const lines = data.profiles.map((profile) => {
-		const estimated = profile.estimated || profile.profile_id === 'synthetic_arterial';
-		const line = L.polyline(segments.get(profile.profile_id), {
-			pane: 'simulationTraffic', weight: 7, opacity: estimated ? .72 : .9, smoothFactor: 0,
-			dashArray: estimated ? '8 5' : undefined, className: 'road-traffic-line',
-		}).bindTooltip('', { sticky: true }).addTo(layer);
-		return { profile, line };
-	});
-	return {
-		update(clock) {
-			for (const { profile, line } of lines) {
-				const { factor, load } = trafficLevel(profile, clock, data.influence);
-				line.setStyle({ color: trafficColor(factor) });
-				const label = document.createElement('span');
-				label.textContent = (profile.label || profile.profile_id) +
-					' · скорость ×' + factor.toFixed(2) + ' · расчётная загрузка ' + Math.round(load * 100) + '%';
-				line.setTooltipContent(label);
-			}
-		},
-		remove() { layer.remove(); },
-	};
 }

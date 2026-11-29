@@ -6,12 +6,26 @@ const lampColors = ['red', 'yellow', 'green'];
 
 export const trafficSignalTooltipOptions = { direction: 'top', offset: [0, -38] };
 
-export function trafficSignalIcon() {
+function trafficSignalHtml() {
 	const lamps = lampColors.map((color) => `<span class="traffic-signal__lamp traffic-signal__lamp--${color}"></span>`).join('');
+	return `<span class="traffic-signal">${lamps}<span class="traffic-signal-timer"></span></span>`
+		+ '<span class="traffic-signal__pole"></span><span class="traffic-signal__anchor"></span>';
+}
+
+// Элемент светофора для маркера вне Leaflet.
+export function trafficSignalElement() {
+	const element = document.createElement('div');
+	element.className = 'traffic-signal-marker';
+	element.style.width = '13px';
+	element.style.height = '44px';
+	element.innerHTML = trafficSignalHtml();
+	return element;
+}
+
+export function trafficSignalIcon() {
 	return L.divIcon({
 		className: 'traffic-signal-marker',
-		html: `<span class="traffic-signal">${lamps}<span class="traffic-signal-timer"></span></span>`
-			+ '<span class="traffic-signal__pole"></span><span class="traffic-signal__anchor"></span>',
+		html: trafficSignalHtml(),
 		iconSize: [13, 44],
 		iconAnchor: [6.5, 41],
 	});
