@@ -205,8 +205,8 @@ function closeRoad(position) {
 }
 
 function reopenRoad(index) {
-	if (!plan.value) return;
-	const closure = plan.value.closures[index];
+	const closure = plan.value?.closures[index];
+	if (!closure || closure.toSeconds !== undefined || replanning.value || finished.value) return;
 	const kept = plan.value.closures.filter((_, i) => i !== index);
 	const reopened = elapsed.value > closure.fromSeconds ? [...kept, { ...closure, toSeconds: elapsed.value }] : kept;
 	void replanWithClosures(reopened.sort((a, b) => a.fromSeconds - b.fromSeconds));
@@ -263,6 +263,7 @@ function resetPlayback() {
 }
 
 function togglePlayback() {
+	if (replanning.value) return;
 	if (playing.value) {
 		pause();
 		return;
@@ -456,7 +457,7 @@ onBeforeUnmount(() => {
 			<p v-if="shown.trafficEnabled">Дополнительное время движения из-за трафика: +{{ elapsedLabel(Math.round(shown.trafficDelaySeconds)) }}.</p>
 			<p>Светофоры и их фазы симулируются.</p>
 			<div class="simulation-preview__controls">
-				<ElButton type="primary" size="small" native-type="button" @click="togglePlayback">
+				<ElButton type="primary" size="small" native-type="button" :disabled="replanning" @click="togglePlayback">
 					{{ playing ? 'Пауза' : finished ? 'Повторить рейс' : 'Запустить автобус' }}
 				</ElButton>
 				<ElButton size="small" native-type="button" :disabled="!elapsed" @click="resetPlayback">Сначала</ElButton>

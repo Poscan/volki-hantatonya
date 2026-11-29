@@ -254,17 +254,18 @@ onBeforeUnmount(() => {
 });
 watch(() => props.stops, drawStops);
 watch(() => props.selected, drawSelection);
-watch(() => props.plan, () => {
-	drawRoute();
-	drawClosures();
-}, { flush: 'post' });
 watch(() => props.placingClosure, (placing) => canvas.value?.classList.toggle('is-placing-closure', placing));
 watch(() => props.trafficLayer, drawTraffic);
 watch(() => props.trafficClock, updateTraffic);
-watch(() => [props.elapsed, props.departureAt, props.plan], () => {
-	moveBuses();
+watch([() => props.plan, () => props.elapsed, () => props.departureAt, () => props.intervalSeconds], ([plan], [previousPlan]) => {
+	if (plan !== previousPlan) {
+		drawRoute();
+		drawClosures();
+	} else {
+		moveBuses();
+	}
 	updateSignals();
-});
+}, { flush: 'post' });
 </script>
 
 <template>
