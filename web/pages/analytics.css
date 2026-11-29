@@ -318,5 +318,15 @@
 	.analytics-field--wide {
 		grid-column: auto;
 	}
+	.analytics-field {
+		min-width: 0;
+	}
+	.analytics-field .el-date-editor {
+		width: 100%;
+	}
+	.analytics-field .el-range-input {
+		min-width: 0;
+		font-size: 14px;
+	}
 }
 
