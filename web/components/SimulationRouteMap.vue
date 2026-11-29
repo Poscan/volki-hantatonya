@@ -2,6 +2,7 @@
 import { Marker, Popup } from 'maplibre-gl';
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { boundsOf, busModel, collection, courseBetween, createCity3dMap, feature, lngLat } from '../shared/map-3d.js';
+import { loadBuildings } from '../shared/buildings.js';
 import { trafficColor, trafficLevel } from '../shared/road-traffic.js';
 import { activeClosures, pathBetween } from '../shared/simulation-detour.js';
 import { timelinePoint } from '../shared/simulation-timeline.js';
@@ -29,7 +30,7 @@ const follow = ref(false);
 let map, ready = false, resizeObserver, hoverPopup, trafficLines = [];
 let waypointMarkers = [], closureMarkers = [], busLabels = [], busPositions = [];
 const signalRequest = new AbortController();
-const buildingRequest = new AbortController();
+const buildingsFailed = ref(false);
 const signalMarkers = [];
 let phases = [], cycle = 0, lastSignalSecond;
 
@@ -52,7 +53,7 @@ function addLayers() {
 	}
 	map.addLayer({ id: 'stops', type: 'circle', source: 'stops',
 		paint: { 'circle-radius': 5, 'circle-color': '#25768a', 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.5 } });
-	map.addLayer({ id: 'buildings', type: 'fill-extrusion', source: 'buildings', minzoom: 12,
+	map.addLayer({ id: 'buildings', type: 'fill-extrusion', source: 'buildings', minzoom: 11,
 		paint: { 'fill-extrusion-color': '#c9bfb2', 'fill-extrusion-height': ['get', 'height'], 'fill-extrusion-opacity': .75 } });
 	map.addLayer({ id: 'buses', type: 'fill-extrusion', source: 'buses',
 		paint: { 'fill-extrusion-color': ['get', 'color'], 'fill-extrusion-base': ['get', 'base'], 'fill-extrusion-height': ['get', 'height'] } });
@@ -112,7 +113,7 @@ function fleetPlans() {
 }
 
 // Крупнее настоящего на дальних масштабах, чтобы автобус оставался виден.
-const busScale = () => Math.min(8, Math.max(1.6, 2 ** (16.8 - map.getZoom())));
+const busScale = () => Math.min(8, Math.max(2.2, 2 ** (16.8 - map.getZoom())));
 
 function drawBusModels() {
 	if (!map) return;
@@ -173,14 +174,14 @@ async function loadSignals() {
 	}
 }
 
-async function loadBuildings() {
+async function showBuildings() {
+	buildingsFailed.value = false;
 	try {
-		const response = await fetch('/api/v1/buildings', { signal: buildingRequest.signal });
-		if (!response.ok) return;
-		const data = await response.json();
+		const data = await loadBuildings();
 		map?.getSource('buildings')?.setData(data);
 	} catch {
 		// Без зданий карта остаётся рабочей.
+		buildingsFailed.value = true;
 	}
 }
 
@@ -278,13 +279,14 @@ function viewChanged() {
 onMounted(() => {
 	map = createCity3dMap(canvas.value.firstElementChild);
 	hoverPopup = new Popup({ closeButton: false, closeOnClick: false, offset: 8 });
-	map.on('load', () => {
+	// не 'load': тот ждёт все тайлы подложки, и при медленной сети слои не появлялись
+	map.once('style.load', () => {
 		addLayers();
 		ready = true;
 		drawStops();
 		drawTraffic();
 		drawRoute();
-		void loadBuildings();
+		void showBuildings();
 		map.on('click', clickMap);
 		map.on('mousemove', 'stops', ({ features: [stop], lngLat: at }) => {
 			map.getCanvas().style.cursor = 'pointer';
@@ -308,7 +310,6 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
 	signalRequest.abort();
-	buildingRequest.abort();
 	resizeObserver?.disconnect();
 	map?.remove();
 	map = null;
@@ -336,5 +337,8 @@ watch([() => props.plan, () => props.elapsed, () => props.departureAt, () => pro
 		<button v-if="plan" type="button" class="simulation-map__follow" :aria-pressed="follow"
 			:aria-label="follow ? 'Свободная камера' : 'Следить за автобусом'"
 			:title="follow ? 'Свободная камера' : 'Следить за автобусом'" @click="toggleFollow">🎥</button>
+		<button v-if="buildingsFailed" type="button" class="simulation-map__retry" @click="showBuildings">
+			Здания не загрузились · повторить
+		</button>
 	</div>
 </template>

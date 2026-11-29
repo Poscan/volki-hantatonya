@@ -30,6 +30,13 @@ func NewService(client service.BuildingClient, repo service.BuildingRepository, 
 	return &Service{client: client, repo: repo, logger: logger}
 }
 
+// Warm готовит здания при старте, чтобы первый клиент не ждал выгрузку из OSM.
+func (s *Service) Warm(ctx context.Context) {
+	if _, err := s.GeoJSON(ctx); err != nil {
+		s.logger.Warn().Err(err).Str("code", "buildings_warm_error").Msg("Здания: не удалось подготовить при старте")
+	}
+}
+
 // GeoJSON — здания в GeoJSON, сжатом gzip. Одновременные запросы ждут одну выгрузку.
 func (s *Service) GeoJSON(ctx context.Context) ([]byte, error) {
 	s.mu.Lock()

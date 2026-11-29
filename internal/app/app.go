@@ -193,6 +193,7 @@ func StartApplication(ctx context.Context, cfg *Config) error {
 	go sim.Run(ctx)
 	// прогрев обзорных масштабов тайлов в фоне: сервер стартует сразу
 	go tileSvc.Prefetch(ctx)
+	go buildingSvc.Warm(ctx)
 
 	return srv.Run(ctx)
 }
