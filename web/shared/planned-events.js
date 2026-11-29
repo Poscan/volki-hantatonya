@@ -1,7 +1,8 @@
 import { clock, durationText, kilometers, problemLabels, wholeMeters } from './format.js';
 
 const metersInKilometer = 1000;
-const matchMarginMs = 30 * 1000;
+export const plannedEventMatchMarginSeconds = 30;
+const matchMarginMs = plannedEventMatchMarginSeconds * 1000;
 
 const period = (from, to) => ({ start: Date.parse(from), end: Date.parse(to) });
 const overlaps = (a, b) => a.start <= b.end + matchMarginMs && b.start <= a.end + matchMarginMs;

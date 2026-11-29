@@ -18,8 +18,10 @@ export function timelinePoint(path, seconds) {
 	};
 }
 
+const wholeSeconds = Math.floor;
+
 export function elapsedLabel(value) {
-	const seconds = Math.floor(value);
+	const seconds = wholeSeconds(value);
 	return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
 }
 
@@ -28,5 +30,5 @@ const time = new Intl.DateTimeFormat('ru-RU', {
 });
 
 export function tripClock(departureAt, seconds) {
-	return time.format(Date.parse(departureAt) + Math.round(seconds * 1000));
+	return time.format(Date.parse(departureAt) + wholeSeconds(seconds) * 1000);
 }

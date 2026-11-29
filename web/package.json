@@ -7,7 +7,7 @@
   },
   "scripts": {
     "dev": "vite --host 127.0.0.1",
-    "build": "vite build && touch dist/.gitkeep"
+    "build": "vite build && node -e \"require('node:fs').writeFileSync('dist/.gitkeep', '')\""
   },
   "dependencies": {
     "@element-plus/icons-vue": "2.3.2",

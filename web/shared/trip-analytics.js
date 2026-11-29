@@ -1,4 +1,5 @@
 import { analyticsSeries } from './analytics-series.js';
+import { plannedEventChecks, plannedEventMatchMarginSeconds } from './planned-events.js';
 
 const surgutOffset = '+05:00';
 const surgutOffsetMs = 5 * 60 * 60 * 1000;
@@ -40,6 +41,7 @@ export function buildTripAnalytics(trip, { start, end }) {
 
 	return {
 		trip, start, end, stops, deviations, lastPlannedStop, lastActualStop,
+		plannedEventChecks: plannedEventChecks(trip),
 		totalStops: allStops.length,
 		plannedStops: plannedStops.length, visited,
 		periodDeviationCount: deviations.filter((event) => event.inPeriod).length,
@@ -53,7 +55,7 @@ const iso = (time) => new Date(time).toISOString();
 export function tripAnalyticsExport(result, verdict) {
 	const {
 		trip, start, end, stops, deviations, lastPlannedStop, lastActualStop,
-		totalStops, plannedStops, visited, periodDeviationCount,
+		totalStops, plannedStops, visited, periodDeviationCount, plannedEventChecks,
 	} = result;
 	const percent = (count, total) => total ? count / total * 100 : null;
 	const { report } = trip;
@@ -79,11 +81,15 @@ export function tripAnalyticsExport(result, verdict) {
 		rules: {
 			thresholdM: report.thresholdM, minDeviationSeconds: report.minDeviationSeconds,
 			earlySeconds: report.earlySeconds, lateSeconds: report.lateSeconds, minStopFraction: report.minStopFraction,
+			plannedEventMatchMarginSeconds,
 		},
 		verdict,
 		stops,
 		deviationCountInPeriod: periodDeviationCount,
 		deviations,
+		plannedEvents: trip.plannedEvents ?? [],
+		plannedEventChecks,
+		gaps: report.gaps ?? [],
 		charts: analyticsSeries(result).map(({ series, bands, ...panel }) => ({
 			...panel,
 			series: series.map(({ points, ...line }) => ({

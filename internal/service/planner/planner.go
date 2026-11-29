@@ -21,7 +21,9 @@ import (
 
 const (
 	MaxStops           = 25
+	MinBuses           = 1
 	MaxBuses           = 10
+	MinIntervalSeconds = 1
 	MaxIntervalSeconds = 3600
 	plannerDwell       = 15
 )
@@ -245,11 +247,11 @@ func (p *Service) PlanConvoy(number string, ids []string, departureAt *time.Time
 }
 
 func validConvoy(buses int, intervalSeconds float64) error {
-	if buses < 1 || buses > MaxBuses {
-		return domain.NewPlanRejectedError(fmt.Sprintf("количество автобусов - от 1 до %d", MaxBuses))
+	if buses < MinBuses || buses > MaxBuses {
+		return domain.NewPlanRejectedError(fmt.Sprintf("количество автобусов - от %d до %d", MinBuses, MaxBuses))
 	}
-	if buses > 1 && (math.IsNaN(intervalSeconds) || intervalSeconds < 1 || intervalSeconds > MaxIntervalSeconds) {
-		return domain.NewPlanRejectedError(fmt.Sprintf("интервал между автобусами - от 1 до %d секунд", MaxIntervalSeconds))
+	if buses > 1 && (math.IsNaN(intervalSeconds) || intervalSeconds < MinIntervalSeconds || intervalSeconds > MaxIntervalSeconds) {
+		return domain.NewPlanRejectedError(fmt.Sprintf("интервал между автобусами - от %d до %d секунд", MinIntervalSeconds, MaxIntervalSeconds))
 	}
 	return nil
 }

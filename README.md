@@ -113,7 +113,7 @@ EGTS_ENABLED=true EGTS_ADDRESS=127.0.0.1:18186 make run
 
 ### Колонна автобусов
 
-`POST /api/v1/simulation/route` принимает необязательные `buses` (1-10, по умолчанию 1) и `intervalSeconds` (1-3600, нужен при `buses > 1`). Автобус `i` стартует через `i * intervalSeconds` после `departureAt`; путь ищется один раз, а время в пути, светофоры и объезды считаются для каждого отдельно. Ответ - план первого автобуса как раньше, плюс `followers` (планы остальных, секунды считаются от старта своего автобуса) и `intervalSeconds`. `closures` в запросе заданы в секундах первого автобуса, для следующих сервер сдвигает их на время старта. `GET /api/v1/simulation/stops` отдаёт `maxBuses` и `maxIntervalSeconds`.
+`POST /api/v1/simulation/route` принимает необязательные `buses` (1-10, по умолчанию 1) и `intervalSeconds` (1-3600, нужен при `buses > 1`). Автобус `i` стартует через `i * intervalSeconds` после `departureAt`; путь ищется один раз, а время в пути, светофоры и объезды считаются для каждого отдельно. Ответ - план первого автобуса как раньше, плюс `followers` (планы остальных, секунды считаются от старта своего автобуса) и `intervalSeconds`. `closures` в запросе заданы в секундах первого автобуса, для следующих сервер сдвигает их на время старта. `GET /api/v1/simulation/stops` отдаёт границы `minBuses`, `maxBuses`, `minIntervalSeconds` и `maxIntervalSeconds`.
 
 ### Перекрытия и объезд
 

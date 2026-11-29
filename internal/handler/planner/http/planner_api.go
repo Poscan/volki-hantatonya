@@ -43,10 +43,17 @@ func (h *PlannerAPIHandler) stops(w http.ResponseWriter, _ *http.Request, _ map[
 	helper.WriteJSON(w, struct {
 		Stops                     []plannermodel.Stop `json:"stops"`
 		MaxStops                  int                 `json:"maxStops"`
+		MinBuses                  int                 `json:"minBuses"`
 		MaxBuses                  int                 `json:"maxBuses"`
+		MinIntervalSeconds        int                 `json:"minIntervalSeconds"`
 		MaxIntervalSeconds        int                 `json:"maxIntervalSeconds"`
 		TurnRestrictionsAvailable bool                `json:"turnRestrictionsAvailable"`
-	}{h.planner.Stops(), planner.MaxStops, planner.MaxBuses, planner.MaxIntervalSeconds, h.planner.TurnRestrictionsAvailable()})
+	}{
+		Stops: h.planner.Stops(), MaxStops: planner.MaxStops,
+		MinBuses: planner.MinBuses, MaxBuses: planner.MaxBuses,
+		MinIntervalSeconds: planner.MinIntervalSeconds, MaxIntervalSeconds: planner.MaxIntervalSeconds,
+		TurnRestrictionsAvailable: h.planner.TurnRestrictionsAvailable(),
+	})
 }
 
 const maxPlanRequestBytes = 16384

@@ -5,6 +5,7 @@ import SimulationRouteMap from '../components/SimulationRouteMap.vue';
 import SimulationTripLog from '../components/SimulationTripLog.vue';
 import { trafficClock, trafficColors } from '../shared/road-traffic.js';
 import { activeClosures, closurePeriod, closureRequests, detourCost, detourReport } from '../shared/simulation-detour.js';
+import { adjacentDuplicateIndex, isWholeNumberInRange } from '../shared/simulation-inputs.js';
 import { elapsedLabel, tripClock } from '../shared/simulation-timeline.js';
 import { fleetProgress, tripProgress } from '../shared/simulation-stats.js';
 import './simulations.css';
@@ -24,7 +25,9 @@ const departureDate = ref(new Date(Date.now() + 5 * 3600_000).toISOString().slic
 const departureAt = computed(() => departureDate.value + 'T' + (departure.value || '08:00') + ':00+05:00');
 const query = ref('');
 const maxStops = ref(25);
+const minBuses = ref(1);
 const maxBuses = ref(10);
+const minIntervalMinutes = ref(1);
 const maxIntervalMinutes = ref(60);
 const buses = ref(1);
 const intervalMinutes = ref(5);
@@ -54,9 +57,15 @@ const matches = computed(() => {
 	return stops.value.filter((stop) =>
 		stop.name.toLocaleLowerCase('ru').replaceAll('ё', 'е').includes(searchTerm.value) || stop.id === searchTerm.value).slice(0, 8);
 });
-const convoyValid = computed(() => Number.isInteger(buses.value) && buses.value >= 1 && buses.value <= maxBuses.value &&
-	(buses.value === 1 || (Number.isInteger(intervalMinutes.value) && intervalMinutes.value >= 1 && intervalMinutes.value <= maxIntervalMinutes.value)));
-const ready = computed(() => Boolean(number.value.trim()) && selected.value.length >= 2 && turnsAvailable.value && departureDate.value && departure.value && convoyValid.value && !building.value && !trafficLoading.value);
+const duplicateStop = computed(() => adjacentDuplicateIndex(selected.value));
+const busCountError = computed(() => isWholeNumberInRange(buses.value, minBuses.value, maxBuses.value)
+	? '' : 'Введите целое число автобусов от ' + minBuses.value + ' до ' + maxBuses.value + '.');
+const intervalEnabled = computed(() => buses.value > 1);
+const intervalError = computed(() => intervalEnabled.value && !isWholeNumberInRange(intervalMinutes.value, minIntervalMinutes.value, maxIntervalMinutes.value)
+	? 'Введите целое число минут от ' + minIntervalMinutes.value + ' до ' + maxIntervalMinutes.value + '.' : '');
+const ready = computed(() => Boolean(number.value.trim()) && selected.value.length >= 2 && duplicateStop.value === -1 &&
+	turnsAvailable.value && departureDate.value && departure.value && !busCountError.value && !intervalError.value &&
+	!building.value && !trafficLoading.value);
 const fleet = computed(() => plan.value ? [plan.value, ...(plan.value.followers ?? [])] : []);
 const intervalSeconds = computed(() => plan.value?.intervalSeconds ?? 0);
 const shown = computed(() => fleet.value[Math.min(shownBus.value, fleet.value.length - 1)] ?? null);
@@ -92,7 +101,9 @@ async function loadStops() {
 		if (lifetime.signal.aborted) return;
 		stops.value = data.stops;
 		maxStops.value = data.maxStops;
+		minBuses.value = data.minBuses ?? 1;
 		maxBuses.value = data.maxBuses;
+		minIntervalMinutes.value = Math.ceil((data.minIntervalSeconds ?? 1) / 60);
 		maxIntervalMinutes.value = Math.floor(data.maxIntervalSeconds / 60);
 		turnsAvailable.value = data.turnRestrictionsAvailable;
 	} catch {
@@ -103,15 +114,16 @@ async function loadStops() {
 }
 
 function addStop(stop, locate = false) {
-	if (selected.value.at(-1)?.id === stop.id) {
-		routeError.value = 'Эта остановка уже последняя в списке.';
+	const next = [...selected.value, stop];
+	if (adjacentDuplicateIndex(next) !== -1) {
+		if (duplicateStop.value === -1) routeError.value = 'Эта остановка уже последняя в списке.';
 		return;
 	}
 	if (selected.value.length >= maxStops.value) {
 		routeError.value = 'Можно выбрать до ' + maxStops.value + ' остановок.';
 		return;
 	}
-	selected.value = [...selected.value, stop];
+	selected.value = next;
 	query.value = '';
 	if (locate) map.value?.locate(stop);
 }
@@ -138,10 +150,10 @@ function invalidatePlan() {
 	basePlan.value = null;
 }
 
-function routeBody(closureList = []) {
+function routeBody(closureList = [], traffic = useTraffic.value) {
 	return JSON.stringify({
 		number: number.value, stopIds: selected.value.map(({ id }) => id), departureAt: departureAt.value,
-		useTraffic: useTraffic.value, closures: closureRequests(closureList),
+		useTraffic: traffic, closures: closureRequests(closureList),
 		buses: buses.value, ...(buses.value > 1 ? { intervalSeconds: intervalMinutes.value * 60 } : {}),
 	});
 }
@@ -199,14 +211,14 @@ async function replanWithClosures(closureList) {
 }
 
 function closeRoad(position) {
+	if (!plan.value || trafficLoading.value) return;
 	placingClosure.value = false;
-	if (!plan.value) return;
 	void replanWithClosures([...plan.value.closures, { position, fromSeconds: elapsed.value }]);
 }
 
 function reopenRoad(index) {
 	const closure = plan.value?.closures[index];
-	if (!closure || closure.toSeconds !== undefined || replanning.value || finished.value) return;
+	if (!closure || closure.toSeconds !== undefined || replanning.value || trafficLoading.value || finished.value) return;
 	const kept = plan.value.closures.filter((_, i) => i !== index);
 	const reopened = elapsed.value > closure.fromSeconds ? [...kept, { ...closure, toSeconds: elapsed.value }] : kept;
 	void replanWithClosures(reopened.sort((a, b) => a.fromSeconds - b.fromSeconds));
@@ -221,33 +233,48 @@ function clearClosures() {
 	plan.value = basePlan.value;
 }
 
-async function changeTraffic(enabled) {
-	useTraffic.value = enabled;
+async function changeTraffic(event) {
+	const input = event.target;
+	const enabled = input.checked;
+	input.checked = useTraffic.value;
+	const restart = started.value;
+	if (restart && !window.confirm(
+		'Новый план движения рассчитывается от начала рейса. Перезапустить рейс и сбросить прогресс и перекрытия?'
+	)) return;
 	trafficError.value = '';
-	if (enabled && !trafficLayer.value) {
-		trafficLoading.value = true;
-		try {
-			const response = await fetch(api + '/traffic', { signal: lifetime.signal });
+	const controller = new AbortController();
+	request = controller;
+	trafficLoading.value = true;
+	try {
+		if (enabled && !trafficLayer.value) {
+			const response = await fetch(api + '/traffic', { signal: controller.signal });
 			if (!response.ok) throw new Error();
 			const layer = await response.json();
-			if (lifetime.signal.aborted) return;
+			if (controller.signal.aborted) return;
 			if (!layer.enabled) {
-				useTraffic.value = false;
 				trafficError.value = 'Учёт загруженности отключён в настройках сервера.';
 				return;
 			}
 			trafficLayer.value = layer;
-		} catch {
-			if (!lifetime.signal.aborted) {
-				useTraffic.value = false;
-				trafficError.value = 'Не удалось загрузить дорожную загруженность.';
-			}
-			return;
-		} finally {
-			trafficLoading.value = false;
 		}
+		if (plan.value) {
+			const keptClosures = restart ? [] : plan.value.closures;
+			const newBase = await fetchPlan(routeBody([], enabled), controller.signal);
+			const newPlan = keptClosures.length
+				? await fetchPlan(routeBody(keptClosures, enabled), controller.signal)
+				: newBase;
+			if (controller.signal.aborted) return;
+			if (restart) resetPlayback();
+			basePlan.value = newBase;
+			plan.value = newPlan;
+		}
+		useTraffic.value = enabled;
+	} catch (error) {
+		if (!controller.signal.aborted) trafficError.value = error.message || 'Не удалось загрузить дорожную загруженность.';
+	} finally {
+		if (request === controller) request = undefined;
+		trafficLoading.value = false;
 	}
-	if (plan.value) await buildRoute();
 }
 
 function pause() {
@@ -263,7 +290,7 @@ function resetPlayback() {
 }
 
 function togglePlayback() {
-	if (replanning.value) return;
+	if (replanning.value || trafficLoading.value) return;
 	if (playing.value) {
 		pause();
 		return;
@@ -370,19 +397,28 @@ onBeforeUnmount(() => {
 				</label>
 			</div>
 			<div class="simulation-departure">
-				<label class="simulation-form__field">Автобусов
-					<input v-model.number="buses" type="number" min="1" :max="maxBuses" step="1" required>
-				</label>
-				<label class="simulation-form__field">Интервал, мин
-					<input v-model.number="intervalMinutes" type="number" min="1" :max="maxIntervalMinutes" step="1" :disabled="buses < 2" required>
-				</label>
+				<div>
+					<label class="simulation-form__field">Автобусов
+						<input v-model.number="buses" type="number" :min="minBuses" :max="maxBuses" step="1" required
+							:aria-invalid="!!busCountError" :aria-describedby="busCountError ? 'simulation-bus-count-error' : undefined">
+					</label>
+					<p v-if="busCountError" id="simulation-bus-count-error" class="simulation-error" role="alert">{{ busCountError }}</p>
+				</div>
+				<div>
+					<label class="simulation-form__field">Интервал, мин
+						<input v-model.number="intervalMinutes" type="number" :min="minIntervalMinutes" :max="maxIntervalMinutes" step="1"
+							:disabled="!intervalEnabled" required :aria-invalid="!!intervalError"
+							:aria-describedby="intervalError ? 'simulation-interval-error' : undefined">
+					</label>
+					<p v-if="intervalError" id="simulation-interval-error" class="simulation-error" role="alert">{{ intervalError }}</p>
+				</div>
 			</div>
 			<label class="simulation-traffic">
-				<input type="checkbox" :checked="useTraffic" :disabled="playing || building || trafficLoading"
-					@change="changeTraffic($event.target.checked)">
+				<input type="checkbox" :checked="useTraffic" :disabled="playing || building || trafficLoading || replanning"
+					@change="changeTraffic">
 				Учитывать дорожную загруженность
 			</label>
-			<p v-if="trafficLoading" role="status">Загружаем профили…</p>
+			<p v-if="trafficLoading" role="status">Обновляем учёт загруженности…</p>
 			<p v-else-if="trafficError" class="simulation-error" role="alert">{{ trafficError }}</p>
 			<div v-else-if="useTraffic && trafficLayer" class="road-traffic-legend">
 				<p>Расчётная модель · шаг {{ trafficLayer.slot_minutes }} мин<span v-if="trafficTime">
@@ -427,6 +463,9 @@ onBeforeUnmount(() => {
 						</div>
 					</li>
 				</ol>
+				<p v-if="duplicateStop !== -1" class="simulation-error" role="alert">
+					Соседние остановки №{{ duplicateStop + 1 }} и №{{ duplicateStop + 2 }} совпадают.
+				</p>
 			</fieldset>
 			<div class="simulation-form__actions">
 				<ElButton type="primary" native-type="submit" :disabled="!ready" :loading="building">Построить оптимальный маршрут</ElButton>
@@ -443,24 +482,24 @@ onBeforeUnmount(() => {
 				<h2 id="simulation-preview-title">Рейс {{ plan.number }}</h2>
 				<ElButton link type="primary" native-type="button" @click="map?.fit()">Показать маршрут</ElButton>
 			</header>
-			<p>{{ numberFormat.format(shown.distanceM / 1000) }} км · {{ elapsedLabel(Math.ceil(shown.durationSeconds)) }} · {{ shown.stops.length }} ост.</p>
+			<p>{{ numberFormat.format(shown.distanceM / 1000) }} км · {{ elapsedLabel(shown.durationSeconds) }} · {{ shown.stops.length }} ост.</p>
 			<dl v-if="turnaround" class="simulation-directions">
 				<div>
 					<dt>Туда</dt>
-					<dd>{{ numberFormat.format(turnaround.distanceM / 1000) }} км · {{ elapsedLabel(Math.ceil(turnaround.arrivalSeconds)) }}</dd>
+					<dd>{{ numberFormat.format(turnaround.distanceM / 1000) }} км · {{ elapsedLabel(turnaround.arrivalSeconds) }}</dd>
 				</div>
 				<div class="simulation-directions__return">
 					<dt>Обратно</dt>
-					<dd>{{ numberFormat.format((shown.distanceM - turnaround.distanceM) / 1000) }} км · {{ elapsedLabel(Math.ceil(shown.durationSeconds - turnaround.departureSeconds)) }}</dd>
+					<dd>{{ numberFormat.format((shown.distanceM - turnaround.distanceM) / 1000) }} км · {{ elapsedLabel(shown.durationSeconds - turnaround.departureSeconds) }}</dd>
 				</div>
 			</dl>
-			<p v-if="shown.trafficEnabled">Дополнительное время движения из-за трафика: +{{ elapsedLabel(Math.round(shown.trafficDelaySeconds)) }}.</p>
+			<p v-if="shown.trafficEnabled">Дополнительное время движения из-за трафика: +{{ elapsedLabel(shown.trafficDelaySeconds) }}.</p>
 			<p>Светофоры и их фазы симулируются.</p>
 			<div class="simulation-preview__controls">
-				<ElButton type="primary" size="small" native-type="button" :disabled="replanning" @click="togglePlayback">
+				<ElButton type="primary" size="small" native-type="button" :disabled="replanning || trafficLoading" @click="togglePlayback">
 					{{ playing ? 'Пауза' : finished ? 'Повторить рейс' : 'Запустить автобус' }}
 				</ElButton>
-				<ElButton size="small" native-type="button" :disabled="!elapsed" @click="resetPlayback">Сначала</ElButton>
+				<ElButton size="small" native-type="button" :disabled="!elapsed || trafficLoading" @click="resetPlayback">Сначала</ElButton>
 				<label v-if="fleet.length > 1">Автобус
 					<select v-model.number="shownBus">
 						<option v-for="(_, index) in fleet" :key="index" :value="index">№{{ index + 1 }} · старт {{ tripClock(plan.departureAt, index * intervalSeconds) }}</option>
@@ -475,7 +514,7 @@ onBeforeUnmount(() => {
 			<div class="simulation-closures">
 				<div class="simulation-closures__actions">
 					<ElButton size="small" native-type="button" :type="placingClosure ? 'danger' : 'default'"
-						:disabled="finished || replanning" @click="placingClosure = !placingClosure">
+						:disabled="finished || replanning || trafficLoading" @click="placingClosure = !placingClosure">
 						{{ placingClosure ? 'Отменить' : 'Поставить аварию' }}
 					</ElButton>
 					<span v-if="replanning" role="status">Перестраиваем маршрут…</span>
@@ -485,7 +524,7 @@ onBeforeUnmount(() => {
 				<ul v-if="closures.length" aria-label="Перекрытия">
 					<li v-for="closure in closures" :key="closure.index">
 						<span>⛔ {{ closure.roadName || 'Дорога без названия' }} · с {{ tripClock(plan.departureAt, closure.fromSeconds) }}</span>
-						<ElButton link type="primary" size="small" native-type="button" :disabled="replanning || finished"
+						<ElButton link type="primary" size="small" native-type="button" :disabled="replanning || trafficLoading || finished"
 							@click="reopenRoad(closure.index)">Снять</ElButton>
 					</li>
 				</ul>

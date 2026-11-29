@@ -4,11 +4,15 @@ import TripAnalyticsCharts from './TripAnalyticsCharts.vue';
 import TripAnalyticsMap from './TripAnalyticsMap.vue';
 import StatusBadge from './StatusBadge.vue';
 import { checkBadge, stopBadge } from '../shared/status-badges.js';
-import { plannedEventChecks } from '../shared/planned-events.js';
+import { plannedEventMatchMarginSeconds } from '../shared/planned-events.js';
 import { tripAnalyticsExport } from '../shared/trip-analytics.js';
 import { durationText, kilometers, localDateTime, problemLabels, seconds, wholeMeters } from '../shared/format.js';
 
-const props = defineProps({ result: { type: Object, required: true } });
+const props = defineProps({
+	result: { type: Object, required: true },
+	stale: Boolean,
+	loading: Boolean,
+});
 const trip = computed(() => props.result.trip);
 const report = computed(() => trip.value.report);
 const hasVerdict = computed(() => Boolean(trip.value.finishedAt) && !trip.value.partial);
@@ -27,7 +31,7 @@ const routeSection = (event) => event.leftRoute || event.returnedToRoute
 	: '-';
 const delta = (value) => (value > 0 ? '+' : '') + seconds.format(value) + ' с';
 
-const checks = computed(() => plannedEventChecks(trip.value));
+const checks = computed(() => props.result.plannedEventChecks);
 const problems = computed(() => (trip.value.problems ?? []).map((problem) => problemLabels[problem] ?? problem).join(', '));
 
 const gapReason = computed(() => {
@@ -73,6 +77,7 @@ const pendingReason = computed(() => trip.value.partial
 	: 'Итоговый вердикт появится после завершения рейса.');
 
 function downloadReport() {
+	if (props.stale || props.loading) return;
 	const data = tripAnalyticsExport(props.result, {
 		passed: hasVerdict.value ? report.value.passed : null,
 		status: status.value,
@@ -100,9 +105,10 @@ function downloadReport() {
 			</div>
 			<div class="analytics-report-actions">
 				<ElTag :type="hasVerdict ? (report.passed ? 'success' : 'danger') : 'info'">{{ status }}</ElTag>
-				<ElButton size="small" native-type="button" @click="downloadReport">Скачать отчёт (JSON)</ElButton>
+				<ElButton size="small" native-type="button" :disabled="stale || loading" @click="downloadReport">Скачать отчёт (JSON)</ElButton>
 			</div>
 		</div>
+		<p v-if="stale" role="status">Отчёт построен по предыдущим значениям. Сформируйте отчёт заново, чтобы скачать JSON.</p>
 		<p class="analytics-note">Период {{ date(result.start) }} — {{ date(result.end) }} (UTC+5)</p>
 
 		<TripAnalyticsMap :trip="trip" />
@@ -188,7 +194,7 @@ function downloadReport() {
 
 		<template v-if="checks.length">
 			<h3>Заложено генератором и найдено</h3>
-			<p class="analytics-note">Сверка за весь рейс: событие найдено, если найденное пересекается с заложенным по времени (+-30 с).</p>
+			<p class="analytics-note">Сверка за весь рейс: событие найдено, если найденное пересекается с заложенным по времени (±{{ plannedEventMatchMarginSeconds }} с).</p>
 			<div class="analytics-table" role="region" aria-label="Заложенные события и что нашёл детектор" tabindex="0">
 				<table>
 					<thead>

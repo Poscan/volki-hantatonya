@@ -6,13 +6,15 @@ import 'element-plus/es/components/select/style/css';
 import 'element-plus/es/components/option/style/css';
 import 'element-plus/es/components/date-picker/style/css';
 import TripAnalyticsReport from '../components/TripAnalyticsReport.vue';
+import { useMobile } from '../shared/mobile.js';
 import { buildTripAnalytics, parsePeriod, tripPeriod } from '../shared/trip-analytics.js';
 import { numberedTrips, routeVehicles, tripDay, vehicleDays } from '../shared/trip-picker.js';
 import './analytics.css';
 
 const base = '/api/v1/simulation/trips';
 const trips = shallowRef([]);
-const result = shallowRef(null);
+const generated = shallowRef(null);
+const isMobile = useMobile();
 const routeId = ref('');
 const vehicleId = ref('');
 const day = ref('');
@@ -47,6 +49,10 @@ const vehicleTrips = computed(() => routeTrips.value.filter((trip) => trip.vehic
 const days = computed(() => vehicleDays(vehicleTrips.value));
 const dayTrips = computed(() => numberedTrips(vehicleTrips.value.filter((trip) => tripDay(trip) === day.value)));
 const selectedTrip = computed(() => dayTrips.value.find((trip) => trip.id === tripId.value));
+const reportStale = computed(() => {
+	const filters = generated.value?.filters;
+	return !!filters && (from.value !== filters.from || to.value !== filters.to || thresholdM.value !== filters.thresholdM);
+});
 
 async function load(url, label, onSuccess, onMissing) {
 	request?.abort();
@@ -100,7 +106,7 @@ function selectDay() {
 }
 
 function selectTrip() {
-	result.value = null;
+	generated.value = null;
 	periodError.value = '';
 	error.value = '';
 	const period = selectedTrip.value && tripPeriod(selectedTrip.value);
@@ -111,11 +117,6 @@ function selectTrip() {
 
 function isValidThreshold(value) {
 	return value === '' || (value >= minThresholdM && value <= maxThresholdM);
-}
-
-function tripUrl() {
-	const url = base + '/' + encodeURIComponent(tripId.value);
-	return thresholdM.value === '' ? url : url + '?thresholdM=' + thresholdM.value;
 }
 
 function generate() {
@@ -130,14 +131,19 @@ function generate() {
 		return;
 	}
 	periodError.value = '';
-	load(tripUrl(), 'данные рейса', (trip) => {
-		if (useLatestEnd.value) to.value = tripPeriod(trip).to;
-		const updatedPeriod = parsePeriod(from.value, to.value);
+	const filters = { from: from.value, to: to.value, thresholdM: thresholdM.value };
+	const latest = useLatestEnd.value;
+	const url = base + '/' + encodeURIComponent(tripId.value) +
+		(filters.thresholdM === '' ? '' : '?thresholdM=' + filters.thresholdM);
+	load(url, 'данные рейса', (trip) => {
+		if (latest) filters.to = tripPeriod(trip).to;
+		const updatedPeriod = parsePeriod(filters.from, filters.to);
 		if (!updatedPeriod) {
 			periodError.value = 'Конец периода должен быть не раньше начала.';
 			return;
 		}
-		result.value = buildTripAnalytics(trip, updatedPeriod);
+		if (latest) to.value = filters.to;
+		generated.value = { filters, result: buildTripAnalytics(trip, updatedPeriod) };
 	}, () => {
 		error.value = 'Рейс больше недоступен. Обновите список рейсов.';
 	});
@@ -166,28 +172,28 @@ onUnmounted(() => {
 			<ElConfigProvider :locale="ru">
 				<form v-if="trips.length" class="analytics-form" @submit.prevent="generate">
 					<div class="analytics-field">
-						<span id="analytics-route">Маршрут</span>
-						<ElSelect v-model="routeId" filterable aria-labelledby="analytics-route" :disabled="!!loading"
+						<label for="analytics-route">Маршрут</label>
+						<ElSelect id="analytics-route" v-model="routeId" filterable :disabled="!!loading"
 							no-match-text="Нет такого маршрута" @change="selectRoute">
 							<ElOption v-for="[id, number] in routes" :key="id" :value="id" :label="number" />
 						</ElSelect>
 					</div>
 					<div class="analytics-field">
-						<span id="analytics-vehicle">Машина</span>
-						<ElSelect v-model="vehicleId" filterable aria-labelledby="analytics-vehicle" :disabled="!!loading"
+						<label for="analytics-vehicle">Машина</label>
+						<ElSelect id="analytics-vehicle" v-model="vehicleId" filterable :disabled="!!loading"
 							no-match-text="Нет такой машины" @change="selectVehicle">
 							<ElOption v-for="item in vehicles" :key="item.id" :value="item.id" :label="item.plate" />
 						</ElSelect>
 					</div>
 					<div class="analytics-field">
-						<span id="analytics-day">Дата</span>
-						<ElSelect v-model="day" aria-labelledby="analytics-day" :disabled="!!loading" @change="selectDay">
+						<label for="analytics-day">Дата</label>
+						<ElSelect id="analytics-day" v-model="day" :disabled="!!loading" @change="selectDay">
 							<ElOption v-for="item in days" :key="item.id" :value="item.id" :label="item.label" />
 						</ElSelect>
 					</div>
 					<div class="analytics-field analytics-field--wide">
-						<span id="analytics-trip">Рейс и время</span>
-						<ElSelect v-model="tripId" aria-labelledby="analytics-trip" :disabled="!!loading" @change="selectTrip">
+						<label for="analytics-trip">Рейс и время</label>
+						<ElSelect id="analytics-trip" v-model="tripId" :disabled="!!loading" @change="selectTrip">
 							<ElOption v-for="item in dayTrips" :key="item.id" :value="item.id" :label="item.label" />
 						</ElSelect>
 					</div>
@@ -195,6 +201,7 @@ onUnmounted(() => {
 						<span id="analytics-period">Период</span>
 						<ElDatePicker v-model="period" type="datetimerange" value-format="YYYY-MM-DDTHH:mm:ss"
 							format="DD.MM.YYYY HH:mm:ss" range-separator="-" start-placeholder="Начало" end-placeholder="Конец"
+							:single-panel="isMobile" popper-class="analytics-period-popper"
 							:clearable="false" aria-labelledby="analytics-period" :disabled="!selectedTrip || !!loading" />
 					</div>
 					<label>
@@ -209,6 +216,6 @@ onUnmounted(() => {
 			<p v-if="error || periodError || thresholdError" role="alert">{{ error || periodError || thresholdError }}</p>
 		</section>
 
-		<TripAnalyticsReport v-if="result" :result="result" />
+		<TripAnalyticsReport v-if="generated" :result="generated.result" :stale="reportStale" :loading="!!loading" />
 	</div>
 </template>
