@@ -15,8 +15,11 @@ import (
 )
 
 const (
-	maxTripDuration = 4 * time.Hour
-	day             = 24 * time.Hour
+	maxTripDuration            = 4 * time.Hour
+	day                        = 24 * time.Hour
+	historyFailureRouteNumber  = "112"
+	historyFailureOutageMargin = 2 * time.Minute
+	historyFailureSpeedKMH     = 30
 )
 
 var (
@@ -43,16 +46,28 @@ func (s *Simulator) RecordHistory(graph *roadnet.Graph) {
 	defer s.mu.Unlock()
 
 	roads := newBusRoads(graph, s.cfg.MaxSpeedKMH/3.6)
+	today := s.simNow.In(surgutTime)
+	midnight := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, surgutTime)
+	fleets := s.fleets()
 	routes := 0
-	for _, fleet := range s.fleets() {
+	for _, fleet := range fleets {
+		if fleet.route.Number == historyFailureRouteNumber {
+			continue
+		}
 		if routes == len(historyProblems) {
 			break
 		}
-		trips, ok := s.fleetHistory(fleet, historyProblems[routes], roads)
+		trips, ok := s.fleetHistory(fleet, historyProblems[routes], roads, midnight)
 		if !ok {
 			continue
 		}
 		s.history = append(s.history, trips...)
+		routes++
+	}
+	if i := slices.IndexFunc(fleets, func(fleet routeFleet) bool {
+		return fleet.route.Number == historyFailureRouteNumber
+	}); i >= 0 {
+		s.recordFailureHistory(fleets[i], midnight.Add(-day+historyDepartures[len(historyDepartures)-1]))
 		routes++
 	}
 	s.logger.Info().
@@ -86,7 +101,75 @@ func (s *Simulator) fleets() []routeFleet {
 	return fleets
 }
 
-func (s *Simulator) fleetHistory(fleet routeFleet, problems []string, roads busRoads) ([]tripmodel.Trip, bool) {
+func (s *Simulator) recordFailureHistory(fleet routeFleet, start time.Time) {
+	route, vehicle := fleet.route, fleet.vehicles[0]
+	record := tripmodel.Trip{
+		Summary: tripmodel.Summary{
+			ID: historyTripID(vehicle.ID, start), VehicleID: vehicle.ID, Plate: vehicle.Plate,
+			RouteID: route.ID, RouteNumber: route.Number, StartedAt: start,
+			Problems: []string{tripmodel.ProblemGPSLoss},
+		},
+		Route: route,
+	}
+
+	// Generate an explicit demonstration timetable on the route's real geometry.
+	distance := 0.0
+	at := start
+	var distances []float64
+	sample := func(speed float64) {
+		position, bearing := route.Line.At(distance)
+		record.Samples = append(record.Samples, tripmodel.Sample{
+			At: at, Position: position, SpeedKMH: speed, Bearing: bearing,
+		})
+		distances = append(distances, distance)
+		at = at.Add(tripmodel.SampleInterval)
+	}
+	travelTo := func(target float64) {
+		step := historyFailureSpeedKMH / 3.6 * tripmodel.SampleInterval.Seconds()
+		for distance+step < target {
+			distance += step
+			sample(historyFailureSpeedKMH)
+		}
+		distance = target
+	}
+	sample(0)
+	// A route's first listed stop may be projected to the end of the ring.
+	stops := slices.Clone(route.Stops)
+	slices.SortStableFunc(stops, func(a, b routemodel.Stop) int {
+		return cmp.Compare(a.Distance, b.Distance)
+	})
+	for _, stop := range stops {
+		travelTo(stop.Distance)
+		position, _ := route.Line.At(distance)
+		record.Checkpoints = append(record.Checkpoints, tripmodel.Checkpoint{
+			Name: stop.Name, Position: position, DistanceM: distance, Planned: at,
+		})
+		sample(0)
+		sample(0)
+	}
+	travelTo(route.Length())
+	finished := at
+	sample(0)
+	record.FinishedAt, record.ObservedAt = &finished, finished
+
+	// Keep the time of the scheduled stop, but remove its GPS observations.
+	arrival := record.Checkpoints[len(record.Checkpoints)/2].Planned
+	center := int(arrival.Sub(start) / tripmodel.SampleInterval)
+	margin := int(historyFailureOutageMargin / tripmodel.SampleInterval)
+	first, after := max(1, center-margin), min(len(record.Samples)-1, center+margin)
+	outage := tripmodel.GPSOutage{
+		Start: record.Samples[first].At, End: record.Samples[after].At,
+	}
+	record.Samples = slices.Delete(record.Samples, first, after)
+	record.Outages = []tripmodel.GPSOutage{outage}
+	record.PlannedEvents = []tripmodel.PlannedEvent{{
+		Kind: tripmodel.ProblemGPSLoss, From: outage.Start, To: outage.End,
+		FromDistanceM: distances[first], ToDistanceM: distances[after],
+	}}
+	s.history = append(s.history, record)
+}
+
+func (s *Simulator) fleetHistory(fleet routeFleet, problems []string, roads busRoads, midnight time.Time) ([]tripmodel.Trip, bool) {
 	var detours []detourRoute
 	if slices.Contains(problems, tripmodel.ProblemRoadDetour) {
 		random := rand.New(rand.NewPCG(s.seed, historySeed(fleet.route.ID, "detour")))
@@ -95,8 +178,6 @@ func (s *Simulator) fleetHistory(fleet routeFleet, problems []string, roads busR
 			return nil, false
 		}
 	}
-	today := s.simNow.In(surgutTime)
-	midnight := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, surgutTime)
 	trips := make([]tripmodel.Trip, 0, s.cfg.HistoryDays*len(historyDepartures))
 	for daysAgo := 1; daysAgo <= s.cfg.HistoryDays; daysAgo++ {
 		for i := len(historyDepartures) - 1; i >= 0; i-- {
