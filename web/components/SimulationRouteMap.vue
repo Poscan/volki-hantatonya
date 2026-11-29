@@ -333,8 +333,8 @@ watch([() => props.plan, () => props.elapsed, () => props.departureAt, () => pro
 <template>
 	<div ref="canvas" class="map-workspace__canvas" role="region" aria-label="3D-карта автобусных остановок и маршрута">
 		<div class="simulation-map__gl"></div>
-		<button v-if="plan" type="button" class="simulation-map__follow" :aria-pressed="follow" @click="toggleFollow">
-			{{ follow ? 'Свободная камера' : 'Следить за автобусом' }}
-		</button>
+		<button v-if="plan" type="button" class="simulation-map__follow" :aria-pressed="follow"
+			:aria-label="follow ? 'Свободная камера' : 'Следить за автобусом'"
+			:title="follow ? 'Свободная камера' : 'Следить за автобусом'" @click="toggleFollow">🎥</button>
 	</div>
 </template>
